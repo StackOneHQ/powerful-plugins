@@ -95,7 +95,7 @@ def _validate_checkout(checkout: Path, plugins: list[ExternalPlugin]) -> dict[st
             raise GenerationError(
                 f"{plugin.name}: direct source exposes no native Codex capability"
             )
-        findings[plugin.name] = audit_tree(source_root)
+        findings[plugin.name] = audit_tree(source_root, entrypoints=plugin.entrypoints)
     return findings
 
 

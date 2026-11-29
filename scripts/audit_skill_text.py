@@ -11,12 +11,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import pairwise
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -73,10 +74,12 @@ _FORBIDS = re.compile(
 # Matched per pipe, then the chain before that pipe is checked for a downloader: one regex
 # that spans downloader to pipe backtracks quadratically on a long line of repeated "curl".
 _PIPE_INTO = re.compile(
-    r"\|\s*(?:sudo\s+(?:-\w+\s+)*)?(?:[\w./-]*/)?(?:env\s+(?:\w+=\S*\s+)*)?(?:[\w./-]*/)?"
+    r"\|\s*(?:sudo\s+(?:-\w+\s+)*)?(?:[\w./-]*/)?(?:env\s+(?:\w+=[^\s|;&]*\s+)*(?:[\w./-]*/)?)?"
     r"(?:(?P<shell>(?:ba|z|da|k)?sh)|(?P<iex>iex))(?![\w.-])",
     re.IGNORECASE,
 )
+# The shell drops these before it runs a command, so `| "bash"` and `| ba\sh` run bash.
+_SHELL_QUOTING = frozenset("\\'\"")
 _CHAIN_BREAK = re.compile(r"&&|\|\||;")
 _SHELL_DOWNLOADER = re.compile(r"\b(?:curl|wget)\b", re.IGNORECASE)
 _PS_DOWNLOADER = re.compile(
@@ -102,10 +105,29 @@ _SENDS_DATA = re.compile(
     r"(?:^|\s)(?:-[sSfLkvqiIN]*(?:d|F|T)|-X\s*(?i:POST|PUT|PATCH)\b|--request\s+(?i:POST|PUT|PATCH)\b|"
     r"--data(?:-\w+)?\b|--form\b|--upload-file\b|--post-(?:data|file)\b)"
 )
-_URL = re.compile(r"https?://[^\s'\"<>`)]+", re.IGNORECASE)
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
-# curl takes a destination without a scheme, so a bare host/path counts as one.
-_BARE_HOST = re.compile(r"(?<!\S)(?P<host>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)(?::\d+)?/")
+# curl and wget options whose value is the next argument. A value is never a destination, so an
+# option missing here only makes a trusted upload look untrusted.
+_VALUE_FLAGS = frozenset("ABCDEFHKPQTUXYabcdeEmortuwxyz")
+_VALUE_OPTIONS = frozenset(
+    {
+        "--cacert", "--cert", "--connect-timeout", "--continue-at", "--cookie", "--cookie-jar",
+        "--data", "--data-ascii", "--data-binary", "--data-raw", "--data-urlencode",
+        "--dump-header", "--form", "--form-string", "--header", "--json", "--key",
+        "--limit-rate", "--max-filesize", "--max-time", "--oauth2-bearer", "--output",
+        "--post-data", "--post-file", "--range", "--referer", "--request", "--retry",
+        "--retry-delay", "--retry-max-time", "--upload-file", "--user", "--user-agent",
+        "--write-out",
+    }
+)
+# Options that send the request somewhere other than the URL it names, or read more options.
+_REROUTE_FLAGS = frozenset("Kex")
+_REROUTE_OPTIONS = frozenset(
+    {
+        "--config", "--connect-to", "--execute", "--preproxy", "--proxy", "--resolve",
+        "--socks4", "--socks4a", "--socks5", "--socks5-hostname",
+    }
+)
 _CLAUSE_BREAK = re.compile(r"[;:]|\b(?:but|and|then)\b", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n\s*\n|\n\s*[-*\d]+[.)]?\s")
 
@@ -162,10 +184,15 @@ def _pipes_to_shell(text: str) -> list[tuple[int, str]]:
     hits: list[tuple[int, str]] = []
     for offset, line in _lines(text):
         if "|" in line:
-            breaks = [m.end() for m in _CHAIN_BREAK.finditer(_unquoted(line))]
-            shells = [m.start() for m in _SHELL_DOWNLOADER.finditer(line)]
-            powershell = [m.start() for m in _PS_DOWNLOADER.finditer(line)]
-            for match in _PIPE_INTO.finditer(line):
+            # Match on the line with quoting removed; ``kept`` maps back to the original.
+            kept = [index for index, char in enumerate(line) if char not in _SHELL_QUOTING]
+            bare = "".join(line[index] for index in kept)
+            breaks = [
+                bisect_left(kept, m.end()) for m in _CHAIN_BREAK.finditer(_unquoted(line))
+            ]
+            shells = [m.start() for m in _SHELL_DOWNLOADER.finditer(bare)]
+            powershell = [m.start() for m in _PS_DOWNLOADER.finditer(bare)]
+            for match in _PIPE_INTO.finditer(bare):
                 starts = powershell if match.group("iex") else shells
                 before = bisect_left(starts, match.start())
                 if not before:
@@ -173,7 +200,8 @@ def _pipes_to_shell(text: str) -> list[tuple[int, str]]:
                 start = starts[before - 1]
                 chain = bisect_right(breaks, match.start())
                 if start >= (breaks[chain - 1] if chain else 0):
-                    hits.append((offset + start, line[start : min(match.end(), start + _EXCERPT)]))
+                    snippet = bare[start : min(match.end(), start + _EXCERPT)]
+                    hits.append((offset + kept[start], snippet))
     return hits
 
 
@@ -205,11 +233,49 @@ def _is_trusted_host(host: str | None, domains: tuple[str, ...]) -> bool:
     )
 
 
-def _is_trusted_url(url: str, domains: tuple[str, ...]) -> bool:
+def _is_trusted_destination(argument: str, domains: tuple[str, ...]) -> bool:
+    if "$" in argument or "`" in argument:
+        return False
+    url = argument if "://" in argument else f"http://{argument}"
     try:
         return _is_trusted_host(urlsplit(url).hostname, domains)
     except ValueError:
         return False
+
+
+def _sends_only_to_trusted(arguments: str, domains: tuple[str, ...]) -> bool:
+    """Whether every destination of one curl or wget command is a trusted host.
+
+    Unparseable arguments, such as a quote that closes on a later line where another
+    destination may follow, count as untrusted.
+    """
+    try:
+        tokens = iter(shlex.split(arguments, comments=True))
+    except ValueError:
+        return False
+    destinations: list[str] = []
+    for token in tokens:
+        name, _, value = token.partition("=")
+        if name == "--url":
+            destinations.append(value if "=" in token else next(tokens, ""))
+        elif token.startswith("--"):
+            if name in _REROUTE_OPTIONS:
+                return False
+            if name in _VALUE_OPTIONS and "=" not in token:
+                next(tokens, None)
+        elif token.startswith("-") and len(token) > 1:
+            for index, flag in enumerate(token[1:], start=1):
+                if flag in _REROUTE_FLAGS:
+                    return False
+                if flag in _VALUE_FLAGS:
+                    if index == len(token) - 1:
+                        next(tokens, None)
+                    break
+        else:
+            destinations.append(token)
+    return bool(destinations) and all(
+        _is_trusted_destination(destination, domains) for destination in destinations
+    )
 
 
 def _unquoted(line: str) -> str:
@@ -250,12 +316,7 @@ def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, st
                 transfer = _TRANSFER.search(command)
                 if not transfer or not _SENDS_DATA.search(command, transfer.end()):
                     continue
-                after = command[transfer.end() :]
-                trusted = [_is_trusted_url(url, domains) for url in _URL.findall(after)] + [
-                    _is_trusted_host(bare.group("host"), domains)
-                    for bare in _BARE_HOST.finditer(_URL.sub(" ", after))
-                ]
-                if trusted and all(trusted):
+                if _sends_only_to_trusted(command[transfer.end() :], domains):
                     continue
                 hits.append((offset + begin + transfer.start(), command[transfer.start() :]))
     return hits
@@ -282,14 +343,33 @@ def audit_text(
     return sorted(findings)
 
 
-def audit_tree(root: Path, trusted_domains: tuple[str, ...] = ()) -> list[Finding]:
-    """Findings for every Markdown file of one plugin source root the agent can be told to read.
+def _has_control_character(name: str) -> bool:
+    return any(ord(char) < 32 or ord(char) == 127 for char in name)
+
+
+def _audit_file(
+    root: Path, path: Path, relative: str, trusted_domains: tuple[str, ...]
+) -> list[Finding]:
+    target = path.resolve()
+    if not target.is_relative_to(root.resolve()) or not target.is_file():
+        return [Finding(relative, 1, "unauditable", "link outside the plugin")]
+    if target.stat().st_size > MAX_FILE_BYTES:
+        return [Finding(relative, 1, "unauditable", f"over {MAX_FILE_BYTES} bytes")]
+    return audit_text(relative, target.read_text(encoding="utf-8", errors="replace"), trusted_domains)
+
+
+def audit_tree(
+    root: Path, trusted_domains: tuple[str, ...] = (), entrypoints: tuple[str, ...] = ()
+) -> list[Finding]:
+    """Findings for every Markdown file of one plugin source root the agent can be told to read,
+    and for each named entrypoint even where the root-level skips would pass over it.
 
     A symlinked file is audited at its target, wherever that sits inside the root; a symlinked
-    directory, or a link that leaves the root, is reported as unauditable.
+    directory, a link that leaves the root, or a name with a control character (which could
+    forge a CI log command) is reported as unauditable.
     """
-    real_root = root.resolve()
     findings: list[Finding] = []
+    audited: set[str] = set()
     for directory, subdirectories, names in os.walk(root):
         folder = Path(directory)
         if folder == root:
@@ -299,23 +379,27 @@ def audit_tree(root: Path, trusted_domains: tuple[str, ...] = ()) -> list[Findin
                 name for name in subdirectories
                 if name not in SKIPPED_DIRECTORIES and not name.startswith(".")
             ]
-        for name in subdirectories:
-            if (folder / name).is_symlink():
-                relative = (folder / name).relative_to(root).as_posix()
+        for name in list(subdirectories):
+            relative = (folder / name).relative_to(root).as_posix()
+            if _has_control_character(name):
+                subdirectories.remove(name)
+                findings.append(Finding(ascii(relative), 1, "unauditable", "control character in name"))
+            elif (folder / name).is_symlink():
                 findings.append(Finding(relative, 1, "unauditable", "symlinked directory"))
         for name in names:
             path = folder / name
             if not name.endswith(".md") or (folder == root and name in SKIPPED_FILES):
                 continue
             relative = path.relative_to(root).as_posix()
-            target = path.resolve()
-            if not target.is_relative_to(real_root) or not target.is_file():
-                findings.append(Finding(relative, 1, "unauditable", "link outside the plugin"))
-            elif target.stat().st_size > MAX_FILE_BYTES:
-                findings.append(Finding(relative, 1, "unauditable", f"over {MAX_FILE_BYTES} bytes"))
-            else:
-                text = target.read_text(encoding="utf-8", errors="replace")
-                findings.extend(audit_text(relative, text, trusted_domains))
+            if _has_control_character(name):
+                findings.append(Finding(ascii(relative), 1, "unauditable", "control character in name"))
+                continue
+            audited.add(relative)
+            findings.extend(_audit_file(root, path, relative, trusted_domains))
+    for entrypoint in entrypoints:
+        relative = PurePosixPath(entrypoint).as_posix()
+        if relative not in audited:
+            findings.extend(_audit_file(root, root / relative, relative, trusted_domains))
     return sorted(findings)
 
 
@@ -385,27 +469,34 @@ def stale_exceptions(
 
 
 # In --catalog mode these fail the run; the other rules are reported as warnings.
-BLOCKING_RULES = frozenset({"guardrail-evasion", "pipe-to-shell"})
+BLOCKING_RULES = frozenset({"guardrail-evasion", "pipe-to-shell", "unauditable"})
 
 
-def local_plugins(root: Path) -> dict[str, Path]:
-    """Each plugin the catalog ships from this repository, by name, at its directory."""
+def local_plugins(root: Path) -> dict[str, PurePosixPath]:
+    """Each plugin the catalog ships from this repository, by name, at its folder's
+    repository-relative path."""
     catalog = json.loads((root / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
-    real_root = root.resolve()
-    plugins: dict[str, Path] = {}
+    plugins: dict[str, PurePosixPath] = {}
     for entry in catalog.get("plugins", []):
         source = entry.get("source")
         if not isinstance(source, str):
             continue
-        directory = (root / source).resolve()
-        if not directory.is_relative_to(real_root) or not directory.is_dir():
+        relative = PurePosixPath(os.path.normpath(source))
+        directory = root / relative
+        if (
+            relative.is_absolute()
+            or ".." in relative.parts
+            or not directory.resolve().is_relative_to(root.resolve())
+            or not directory.is_dir()
+        ):
             raise ValueError(f"{entry.get('name')}: source {source!r} is not a folder in the repository")
-        plugins[str(entry["name"])] = directory
+        plugins[str(entry["name"])] = relative
     return plugins
 
 
-def changed_since(root: Path, base: str) -> set[Path]:
-    """Repository files changed between the merge base with ``base`` and HEAD."""
+def changed_since(root: Path, base: str) -> set[PurePosixPath]:
+    """Repository paths changed between the merge base with ``base`` and HEAD, as git names
+    them: a symlink counts where it sits, not where it points."""
 
     def git(*args: str) -> str:
         return subprocess.run(
@@ -414,12 +505,20 @@ def changed_since(root: Path, base: str) -> set[Path]:
 
     merge_base = git("merge-base", base, "HEAD").strip()
     names = git("diff", "--name-only", "-z", merge_base, "HEAD").split("\0")
-    return {(root / name).resolve() for name in names if name}
+    return {PurePosixPath(name) for name in names if name}
+
+
+def _escape(value: str, property_value: bool = False) -> str:
+    value = value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return value.replace(":", "%3A").replace(",", "%2C") if property_value else value
 
 
 def _annotate(level: str, path: str, finding: Finding) -> str:
-    message = f"{finding.rule}: {finding.excerpt}".replace("%", "%25").replace("\r", "%0D")
-    return f"::{level} file={path},line={finding.line},title=skill text audit::{message}"
+    message = _escape(f"{finding.rule}: {finding.excerpt}")
+    return (
+        f"::{level} file={_escape(path, True)},line={finding.line},"
+        f"title=skill text audit::{message}"
+    )
 
 
 def audit_catalog(
@@ -437,8 +536,8 @@ def audit_catalog(
         }
     blocking = warnings = 0
     for name, directory in sorted(plugins.items()):
-        for finding in audit_tree(directory, trusted_domains):
-            path = (directory / finding.file).relative_to(root).as_posix()
+        for finding in audit_tree(root / directory, trusted_domains):
+            path = (directory / finding.file).as_posix()
             level = "error" if finding.rule in BLOCKING_RULES else "warning"
             if level == "error":
                 blocking += 1
