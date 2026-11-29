@@ -216,9 +216,9 @@ The `validate` check runs the same audit on the plugins in this repository that 
 changes (`--catalog . --base origin/main`). Guardrail evasion and pipe-to-shell fail the check;
 the other rules are warnings on the pull request, so fix or explain each one.
 
-`scripts/audit_skill_text.py` is the canonical copy. `StackOneHQ/stackone-claude-marketplace`
-and `StackOneHQ/agent-plugins` vendor it unchanged at a pinned commit of this repository, so
-after changing it here, bump their copies.
+`scripts/audit_skill_text.py` is the canonical copy. Other marketplaces, such as
+`StackOneHQ/agent-plugins`, vendor it unchanged at a pinned commit of this repository, so after
+changing it here, bump their copies.
 
 ## Naming and versions
 
