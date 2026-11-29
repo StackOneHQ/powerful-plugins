@@ -213,8 +213,13 @@ every finding of that plugin fails again until you have read the new text and re
 removed its entries.
 
 The `validate` check runs the same audit on the plugins in this repository that a pull request
-changes (`--catalog . --base origin/main`). Guardrail evasion and pipe-to-shell fail the check;
-the other rules are warnings on the pull request, so fix or explain each one.
+changes, including uncommitted files and plugins whose catalog entry changed
+(`--catalog . --base origin/main`). Guardrail evasion, a download run by a shell (piped, or
+through `bash -c "$(curl ...)"` and `<(curl ...)`) and an unauditable file fail the check; the
+other rules are warnings on the pull request, so fix or explain each one. When a blocking finding
+in a plugin here is the point of that plugin, accept it under `reviewed_local` in
+`.external-skill-audit-allowlist.json` (plugin, rule, file, the exact excerpt and a rationale).
+The entry stops matching when the line changes, and an entry that no longer matches fails.
 
 `scripts/audit_skill_text.py` is the canonical copy. Other marketplaces, such as
 `StackOneHQ/agent-plugins`, vendor it unchanged at a pinned commit of this repository, so after

@@ -85,9 +85,6 @@ class ExternalSourceValidatorTests(unittest.TestCase):
                 _external_plugins(root)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class CheckAuditTests(unittest.TestCase):
     def _findings(self) -> dict:
@@ -147,3 +144,7 @@ class CheckAuditTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(GenerationError, "stale exception gone@"):
                 validate(Path("."), jobs=1)
+
+
+if __name__ == "__main__":
+    unittest.main()
