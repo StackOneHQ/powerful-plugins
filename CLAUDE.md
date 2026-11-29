@@ -43,6 +43,7 @@ python3 -m unittest discover -s tests
 ruff check scripts/*.py tests/*.py && mypy scripts
 claude plugin validate --strict .
 scripts/scan-skills.sh changed origin/main              # security scan; needs `skillspector`
+python3 scripts/audit_skill_text.py --catalog . --base origin/main  # skill text audit
 ```
 
 The tufte-viz plugin has a self-test that CI does not run. When you touch that plugin, run it:
@@ -198,6 +199,26 @@ packaging, add a compact compatibility mapping to `.agents/plugins/source-overri
 
 Then run `python3 scripts/validate_external_sources.py`. `docs/creating-plugins.md` has the
 full procedure.
+
+A pin fixes the text of an upstream skill, not what that text runs or sends, so the validator
+also reads every Markdown file a pinned plugin ships, except repository material at its root
+such as `README.md`, `docs/` and `tests/` (`scripts/audit_skill_text.py`). It fails on text
+that tells the agent to get a command past a safety classifier or permission prompt, a download
+piped into a shell, a package run that downloads whatever version is newest (`npx x@latest`,
+`npx -y x`, `pnpm dlx x`), a `curl` that sends data to a remote host, and a file it cannot read
+(too large, a symlinked folder, or a link out of the plugin). Read the flagged passage, then
+either accept it in `.external-skill-audit-allowlist.json` (plugin, pinned `sha`, rule, file
+and a rationale) or drop the plugin. Entries are bound to the commit: when you bump a pin,
+every finding of that plugin fails again until you have read the new text and renewed or
+removed its entries.
+
+The `validate` check runs the same audit on the plugins in this repository that a pull request
+changes (`--catalog . --base origin/main`). Guardrail evasion and pipe-to-shell fail the check;
+the other rules are warnings on the pull request, so fix or explain each one.
+
+`scripts/audit_skill_text.py` is the canonical copy. `StackOneHQ/stackone-claude-marketplace`
+and `StackOneHQ/agent-plugins` vendor it unchanged at a pinned commit of this repository, so
+after changing it here, bump their copies.
 
 ## Naming and versions
 

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "reviewed": [
+    {
+      "plugin": "remotion-best-practices",
+      "sha": "eed702478ce34eff4eb77230b748375332c536ae",
+      "rule": "unpinned-package-run",
+      "file": "remotion-create/REFERENCE.md",
+      "rationale": "npx create-video@latest scaffolds a new, empty Remotion project in a fresh folder when the user asks for one; it reads no existing code and sends nothing."
+    }
+  ]
+}

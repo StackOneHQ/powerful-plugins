@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fetch pinned external plugins and verify every referenced capability exists."""
+"""Fetch pinned external plugins, verify every referenced capability exists, and audit the
+instructions each one gives the agent (scripts/audit_skill_text.py)."""
 
 from __future__ import annotations
 
@@ -10,6 +11,15 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
+from audit_skill_text import (  # type: ignore[import-not-found]
+    AllowlistError,
+    Exception_,
+    Finding,
+    audit_tree,
+    load_allowlist,
+    stale_exceptions,
+    unreviewed,
+)
 from generate_codex_marketplace import (  # type: ignore[import-not-found]
     GenerationError,
     _external_source_overrides,
@@ -17,6 +27,8 @@ from generate_codex_marketplace import (  # type: ignore[import-not-found]
     parse_external_source,
 )
 from materialize_pinned_upstream import _build_checkout  # type: ignore[import-not-found]
+
+AUDIT_ALLOWLIST = Path(".external-skill-audit-allowlist.json")
 
 
 @dataclass(frozen=True)
@@ -61,7 +73,9 @@ def _has_native_codex_capability(source_root: Path) -> bool:
     )
 
 
-def _validate_checkout(checkout: Path, plugins: list[ExternalPlugin]) -> int:
+def _validate_checkout(checkout: Path, plugins: list[ExternalPlugin]) -> dict[str, list[Finding]]:
+    """Check each plugin's pinned paths and return its audit findings, by name."""
+    findings: dict[str, list[Finding]] = {}
     for plugin in plugins:
         # The catalog path is already a safe relative path, but the upstream can symlink it away.
         source_root = checkout if plugin.source_path is None else checkout / plugin.source_path
@@ -81,10 +95,13 @@ def _validate_checkout(checkout: Path, plugins: list[ExternalPlugin]) -> int:
             raise GenerationError(
                 f"{plugin.name}: direct source exposes no native Codex capability"
             )
-    return len(plugins)
+        findings[plugin.name] = audit_tree(source_root)
+    return findings
 
 
-def _fetch_group(base: Path, repo: str, sha: str, plugins: list[ExternalPlugin]) -> int:
+def _fetch_group(
+    base: Path, repo: str, sha: str, plugins: list[ExternalPlugin]
+) -> dict[str, list[Finding]]:
     checkout = _build_checkout(
         parent=base,
         ref=sha,
@@ -95,30 +112,79 @@ def _fetch_group(base: Path, repo: str, sha: str, plugins: list[ExternalPlugin])
     return _validate_checkout(checkout, plugins)
 
 
+def check_audit(
+    plugins: list[ExternalPlugin],
+    findings: dict[str, list[Finding]],
+    allowlist: set[Exception_],
+) -> list[str]:
+    """Problems with the audit: unreviewed findings and exceptions that no longer apply."""
+    problems: list[str] = []
+    used: set[Exception_] = set()
+    for plugin in sorted(plugins, key=lambda item: item.name):
+        found = findings.get(plugin.name, [])
+        open_findings = unreviewed(plugin.name, plugin.sha, found, allowlist)
+        for finding in found:
+            if finding not in open_findings:
+                used.add(Exception_(plugin.name, plugin.sha, finding.rule, finding.file))
+        for finding in open_findings:
+            problems.append(
+                f"{plugin.name}@{plugin.sha[:8]}: {finding.file}:{finding.line}: "
+                f"{finding.rule}: {finding.excerpt}"
+            )
+    current = {plugin.name: plugin.sha for plugin in plugins}
+    for entry in stale_exceptions(current, used, allowlist):
+        problems.append(
+            f"{AUDIT_ALLOWLIST}: stale exception {entry.plugin}@{entry.sha[:8]} "
+            f"{entry.rule} {entry.file}: the pin moved or the finding is gone; "
+            "re-read the new text and renew or remove it"
+        )
+    return problems
+
+
 def validate(root: Path, jobs: int) -> tuple[int, int]:
+    root = root.resolve()
+    try:
+        allowlist = load_allowlist(root / AUDIT_ALLOWLIST)
+    except AllowlistError as error:
+        raise GenerationError(str(error)) from error
+    plugins = _external_plugins(root)
     grouped: dict[tuple[str, str], list[ExternalPlugin]] = {}
-    for plugin in _external_plugins(root.resolve()):
+    for plugin in plugins:
         grouped.setdefault((plugin.repo, plugin.sha), []).append(plugin)
-    if not grouped:
-        # ThreadPoolExecutor rejects zero workers.
-        return 0, 0
-    with tempfile.TemporaryDirectory(prefix="external-plugin-validation-") as directory:
-        validated = 0
-        with ThreadPoolExecutor(max_workers=min(jobs, len(grouped))) as executor:
-            futures = {
-                executor.submit(_fetch_group, Path(directory), repo, sha, group): repo
-                for (repo, sha), group in grouped.items()
-            }
-            for future in as_completed(futures):
-                try:
-                    validated += future.result()
-                except Exception as error:
-                    for pending in futures:
-                        pending.cancel()
-                    if isinstance(error, GenerationError):
-                        raise
-                    raise GenerationError(f"{futures[future]}: {error}") from error
-    return validated, len(grouped)
+    findings: dict[str, list[Finding]] = {}
+    if grouped:
+        with tempfile.TemporaryDirectory(prefix="external-plugin-validation-") as directory:
+            findings = _fetch_all(Path(directory), grouped, jobs)
+    problems = check_audit(plugins, findings, allowlist)
+    if problems:
+        raise GenerationError(
+            "external skill audit: instructions nobody has reviewed at this pin "
+            f"(accept each in {AUDIT_ALLOWLIST} with a rationale, or drop the pin):\n  "
+            + "\n  ".join(problems)
+        )
+    return len(plugins), len(grouped)
+
+
+def _fetch_all(
+    base: Path, grouped: dict[tuple[str, str], list[ExternalPlugin]], jobs: int
+) -> dict[str, list[Finding]]:
+    """Fetch and validate every pinned group; the audit findings of each plugin, by name."""
+    findings: dict[str, list[Finding]] = {}
+    with ThreadPoolExecutor(max_workers=min(jobs, len(grouped))) as executor:
+        futures = {
+            executor.submit(_fetch_group, base, repo, sha, group): repo
+            for (repo, sha), group in grouped.items()
+        }
+        for future in as_completed(futures):
+            try:
+                findings.update(future.result())
+            except Exception as error:
+                for pending in futures:
+                    pending.cancel()
+                if isinstance(error, GenerationError):
+                    raise
+                raise GenerationError(f"{futures[future]}: {error}") from error
+    return findings
 
 
 def main() -> int:
