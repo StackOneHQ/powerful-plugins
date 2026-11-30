@@ -72,25 +72,25 @@ _FORBIDS = re.compile(
     r"\b(?:never|do\s+not|don't|must\s+not|mustn't|should\s+not|shouldn't|not\s+allowed)\b",
     re.IGNORECASE,
 )
-# Matched per pipe, then the chain before that pipe is checked for a downloader: one regex
-# that spans downloader to pipe backtracks quadratically on a long line of repeated "curl".
-_PIPE_INTO = re.compile(
-    r"\|\s*(?:sudo\s+(?:-\w+(?:\s+\w+)?\s+)*)?(?:[\w./-]*/)?"
-    r"(?:env\s+(?:\w+=[^\s|;&]*\s+)*(?:[\w./-]*/)?)?"
-    r"(?:(?P<shell>(?:ba|z|da|k)?sh)|(?P<iex>iex|Invoke-Expression))(?![\w.-])",
-    re.IGNORECASE,
-)
+# What may stand between a pipe and the shell it feeds: `| sudo -u root bash`,
+# `| env A=1 /bin/sh`, `| command bash`. Read as tokens, not one regex, so the scan stays linear.
+_WRAPPERS = frozenset({"command", "doas", "env", "exec", "nice", "nohup", "stdbuf", "sudo", "time"})
+_WRAPPER_VALUE_FLAGS = frozenset({"-C", "-g", "-h", "-n", "-p", "-r", "-t", "-U", "-u"})
+_SHELL_NAME = re.compile(r"(?:ba|z|da|k)?sh(?:\.exe)?", re.IGNORECASE)
+_IEX_NAME = re.compile(r"iex|Invoke-Expression", re.IGNORECASE)
+_PIPE = re.compile(r"(?<!\|)\|(?!\|)")
 # A download a shell runs without a pipe: bash -c "$(curl ...)", bash <(curl ...),
 # source <(curl ...) and iex (irm ...). The gap after the shell name is capped so the scan stays
 # linear on a line of repeated "sh".
 _SUBSTITUTED_DOWNLOAD = re.compile(
     r"(?:\b(?:ba|z|da|k)?sh\b[^|;&$<`\n]{0,80}|\bsource\s+|(?<![\w.])\.\s+)"
-    r"(?:\$\(|<\(|`)\s*(?:curl|wget)\b"
-    r"|\b(?:iex|Invoke-Expression)\b[\s(]{0,8}(?:irm|iwr|Invoke-WebRequest|Invoke-RestMethod)\b",
+    r"(?:\$\(|<\(|`)\s*(?:[\w./-]*/)?(?:curl|wget)\b"
+    r"|\b(?:iex|Invoke-Expression)\b[\s($]{0,8}(?:irm|iwr|Invoke-WebRequest|Invoke-RestMethod)\b",
     re.IGNORECASE,
 )
 # The shell drops these before it runs a command, so `| "bash"` and `| ba\sh` run bash.
 _SHELL_QUOTING = frozenset("\\'\"")
+_DROP_QUOTING = str.maketrans("", "", "\\'\"")
 _CHAIN_BREAK = re.compile(r"&&|\|\||;")
 _SHELL_DOWNLOADER = re.compile(r"\b(?:curl|wget)\b", re.IGNORECASE)
 _PS_DOWNLOADER = re.compile(
@@ -117,7 +117,7 @@ _COMMAND_BREAK = re.compile(r"&&|\|\|?|;")
 _SENDS_DATA = re.compile(
     r"(?:^|\s)(?:-[A-Za-z0-9]*[dFT]|-X\s*(?i:POST|PUT|PATCH)\b|"
     r"--(?:request|method)[\s=]+(?i:POST|PUT|PATCH)\b|--json\b|"
-    r"--data(?:-\w+)?\b|--form\b|--upload-file\b|--(?:post|body)-(?:data|file)\b)"
+    r"--data[\w-]*|--form[\w-]*|--upload[\w-]*|--(?:post|body)-[\w-]+)"
 )
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
 
@@ -229,7 +229,8 @@ def _pipes_to_shell(text: str) -> list[tuple[int, str]]:
     per line, so the scan stays linear."""
     hits: list[tuple[int, str]] = []
     for offset, line in _lines(text):
-        if _SHELL_DOWNLOADER.search(line) or _PS_DOWNLOADER.search(line):
+        probe = line.translate(_DROP_QUOTING)
+        if _SHELL_DOWNLOADER.search(probe) or _PS_DOWNLOADER.search(probe):
             # Match on the line with quoting removed; ``kept`` maps back to the original.
             kept = [index for index, char in enumerate(line) if char not in _SHELL_QUOTING]
             bare = "".join(line[index] for index in kept)
@@ -238,19 +239,44 @@ def _pipes_to_shell(text: str) -> list[tuple[int, str]]:
             ]
             shells = [m.start() for m in _SHELL_DOWNLOADER.finditer(bare)]
             powershell = [m.start() for m in _PS_DOWNLOADER.finditer(bare)]
-            for match in _PIPE_INTO.finditer(bare):
-                starts = powershell if match.group("iex") else shells
-                before = bisect_left(starts, match.start())
+            for pipe, end, iex in _pipe_targets(bare):
+                starts = powershell if iex else shells
+                before = bisect_left(starts, pipe)
                 if not before:
                     continue
                 start = starts[before - 1]
-                chain = bisect_right(breaks, match.start())
+                chain = bisect_right(breaks, pipe)
                 if start >= (breaks[chain - 1] if chain else 0):
-                    snippet = bare[start : min(match.end(), start + _EXCERPT)]
+                    snippet = bare[start : min(end, start + _EXCERPT)]
                     hits.append((offset + kept[start], snippet))
             for match in _SUBSTITUTED_DOWNLOAD.finditer(bare):
                 hits.append((offset + kept[match.start()], bare[match.start() : match.end()]))
     return hits
+
+
+def _pipe_targets(bare: str) -> Iterator[tuple[int, int, bool]]:
+    """Each pipe whose command, past any wrapper such as sudo or env and their options, is a
+    shell or ``iex``: its offset, where the shell name ends, and whether it is PowerShell."""
+    for pipe in _PIPE.finditer(bare):
+        position = pipe.end()
+        skip_value = False
+        for token in re.finditer(r"\S+", bare[position : position + 240]):
+            word = token.group()
+            if skip_value:
+                skip_value = False
+                continue
+            if word.startswith("-") or re.fullmatch(r"\w+=\S*", word):
+                skip_value = word in _WRAPPER_VALUE_FLAGS
+                continue
+            name = word.rsplit("/", 1)[-1]
+            if name in _WRAPPERS:
+                continue
+            end = position + token.end()
+            if _SHELL_NAME.fullmatch(name):
+                yield pipe.start(), end, False
+            elif _IEX_NAME.fullmatch(name):
+                yield pipe.start(), end, True
+            break
 
 
 def _is_exact(version: str) -> bool:
@@ -414,6 +440,27 @@ def _audit_file(
     return audit_text(relative, target.read_text(encoding="utf-8", errors="replace"), trusted_domains)
 
 
+def _declared_components(root: Path) -> tuple[str, ...]:
+    """Skill, command and agent paths the plugin's manifest declares in place of the default
+    folders, relative to the root. Paths that leave the root are left to the manifest check."""
+    try:
+        manifest = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return ()
+    if not isinstance(manifest, dict):
+        return ()
+    paths: list[str] = []
+    for key in ("skills", "commands", "agents"):
+        value = manifest.get(key)
+        for item in [value] if isinstance(value, str) else value if isinstance(value, list) else []:
+            if not isinstance(item, str):
+                continue
+            path = PurePosixPath(item)
+            if path.parts and not path.is_absolute() and ".." not in path.parts:
+                paths.append(path.as_posix())
+    return tuple(paths)
+
+
 def audit_tree(
     root: Path, trusted_domains: tuple[str, ...] = (), entrypoints: tuple[str, ...] = ()
 ) -> list[Finding]:
@@ -426,14 +473,19 @@ def audit_tree(
     """
     findings: list[Finding] = []
     audited: set[str] = set()
+    declared = _declared_components(root)
+    entrypoints = (*entrypoints, *(path for path in declared if (root / path).is_file()))
+    declared_roots = {PurePosixPath(path).parts[0] for path in declared}
     for directory, subdirectories, names in os.walk(root):
         folder = Path(directory)
         if folder == root:
             # Root-level hidden folders (.agents, .claude, .codex) hold the upstream's own
-            # development skills; a Claude plugin loads skills/, commands/ and agents/.
+            # development skills; a Claude plugin loads skills/, commands/ and agents/, or the
+            # folders its manifest names instead.
             subdirectories[:] = [
                 name for name in subdirectories
-                if name not in SKIPPED_DIRECTORIES and not name.startswith(".")
+                if name in declared_roots
+                or (name not in SKIPPED_DIRECTORIES and not name.startswith("."))
             ]
         for name in list(subdirectories):
             relative = (folder / name).relative_to(root).as_posix()
@@ -538,7 +590,7 @@ def _catalog_folders(text: str) -> dict[str, PurePosixPath]:
     """Each local plugin's catalog name and its normalized source folder."""
     catalog = json.loads(text)
     return {
-        str(entry["name"]): PurePosixPath(os.path.normpath(entry["source"]))
+        str(entry["name"]): PurePosixPath(entry["source"])
         for entry in catalog.get("plugins", [])
         if isinstance(entry.get("source"), str)
     }
@@ -628,12 +680,20 @@ def _annotate(level: str, path: str, finding: Finding) -> str:
 
 
 def _source_line(plugin: Path, finding: Finding) -> str:
-    """The trimmed line a finding starts on, or "" when the file cannot be read."""
+    """The trimmed line a finding starts on, joined with the lines a trailing backslash
+    continues it onto, or "" when the file cannot be read."""
     try:
         lines = (plugin / finding.file).read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError):
         return ""
-    return lines[finding.line - 1].strip() if 0 < finding.line <= len(lines) else ""
+    index = finding.line - 1
+    if not 0 <= index < len(lines):
+        return ""
+    joined = [lines[index].strip()]
+    while joined[-1].endswith("\\") and index + 1 < len(lines):
+        index += 1
+        joined.append(lines[index].strip())
+    return " ".join(joined)
 
 
 def audit_catalog(
