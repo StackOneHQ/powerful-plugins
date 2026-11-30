@@ -14,10 +14,9 @@ import re
 import shlex
 import subprocess
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
-from itertools import pairwise
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
@@ -30,8 +29,10 @@ RULES = (
     "unauditable",  # an instruction file too large to read
 )
 
-# Upstream repository material at the plugin root that is never loaded as agent instructions.
-# Below the root nothing is skipped: a skill can tell the agent to read any file it ships.
+# Upstream repository material at the plugin root that is not loaded as agent instructions,
+# unless audited text points at it (${CLAUDE_PLUGIN_ROOT}/docs/setup.md, ../../examples/):
+# those files are audited too. Below the root nothing is skipped: a skill can tell the agent to
+# read any file it ships.
 SKIPPED_DIRECTORIES = frozenset(
     {
         ".git",
@@ -74,32 +75,64 @@ _FORBIDS = re.compile(
     re.IGNORECASE,
 )
 # What may stand between a pipe and the shell it feeds: `| sudo -u root bash`,
-# `| env A=1 /bin/sh`, `| command bash`. Read as tokens, not one regex, so the scan stays linear.
-_WRAPPERS = frozenset({"command", "doas", "env", "exec", "nice", "nohup", "stdbuf", "sudo", "time"})
-_WRAPPER_VALUE_FLAGS = frozenset(
-    {"-C", "-g", "-h", "-p", "-r", "-t", "-U", "-u", "--adjustment", "--chdir", "--close-from",
-     "--group", "--host", "--other-user", "--prompt", "--role", "--type", "--unset", "--user"}
+# `| env A=1 /bin/sh`, `| timeout 60 bash`, `| { bash; }`, with the options of each that take
+# the next word as their value. Read as tokens, not one regex, so the scan stays linear.
+_SUDO_VALUE_FLAGS = frozenset(
+    {"-C", "-D", "-g", "-h", "-p", "-R", "-r", "-T", "-t", "-U", "-u", "--chdir", "--chroot",
+     "--close-from", "--command-timeout", "--group", "--host", "--other-user", "--prompt",
+     "--role", "--type", "--user"}
 )
+_WRAPPER_VALUE_FLAGS: dict[str, frozenset[str]] = {
+    "busybox": frozenset(),
+    "command": frozenset(),
+    "doas": frozenset({"-C", "-u"}),
+    "env": frozenset({"-C", "-S", "-u", "--chdir", "--split-string", "--unset"}),
+    "exec": frozenset({"-a"}),
+    "ionice": frozenset({"-c", "-n", "-p", "--class", "--classdata", "--pid"}),
+    "nice": frozenset({"-n", "--adjustment"}),
+    "nohup": frozenset(),
+    "setsid": frozenset(),
+    "stdbuf": frozenset({"-e", "-i", "-o", "--error", "--input", "--output"}),
+    "sudo": _SUDO_VALUE_FLAGS,
+    "time": frozenset({"-f", "-o", "--format", "--output"}),
+    "timeout": frozenset({"-k", "-s", "--kill-after", "--signal"}),
+    "xargs": frozenset(
+        {"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter",
+         "--max-args", "--max-chars", "--max-lines", "--max-procs"}
+    ),
+    "{": frozenset(),
+}
+# A word the wrapper reads as a number or a duration: `nice 10`, `timeout 1m`.
+_WRAPPER_NUMBER = re.compile(r"\d+(?:\.\d+)?[smhd]?")
 # Shell punctuation ends a word: `| bash;` runs bash.
 _WORD = re.compile(r"[^\s;&|()<>`]+")
 _COMMAND_END = re.compile(r"[|;&]")
-_SHELL_NAME = re.compile(r"(?:ba|z|da|k)?sh(?:\.exe)?", re.IGNORECASE)
+_SHELL_NAME = re.compile(r"(?:ba|z|da|k|mk|a|c|tc|y)?sh(?:\.exe)?|fish", re.IGNORECASE)
+# `| source /dev/stdin` and `| . -` run what the pipe carries in the current shell.
+_SOURCE_NAMES = frozenset({".", "source"})
+_STDIN_PATHS = frozenset({"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"})
 # PowerShell runs what either kind of downloader fetched: `curl ... | pwsh -`, `irm ... | iex`.
 _POWERSHELL_NAME = re.compile(r"iex|Invoke-Expression|(?:powershell|pwsh)(?:\.exe)?", re.IGNORECASE)
-# An interpreter runs its standard input when no script, module or code argument follows it:
-# `| python3`, `| node -`, `| sudo perl`. `| python3 -m json.tool` reads it as data.
+# An interpreter runs its standard input when no script, module or code argument comes before
+# a `-` or /dev/stdin: `| python3`, `| node - arg`, `| sudo perl`. `| python3 -m json.tool`
+# reads it as data.
 _INTERPRETER = re.compile(
     r"(?:python|pypy)(?:\d+(?:\.\d+)?)?(?:\.exe)?|node(?:js)?(?:\.exe)?|perl|ruby|php",
     re.IGNORECASE,
 )
 _INFO_FLAGS = frozenset({"--help", "--version", "-h", "-V"})
-_PIPE = re.compile(r"(?<!\|)\|(?!\|)")
-# A download a shell runs without a pipe: bash -c "$(curl ...)", bash <(curl ...),
-# source <(curl ...) and iex (irm ...). The gap after the shell name is capped so the scan stays
-# linear on a line of repeated "sh".
+# `|&` pipes stderr too.
+_PIPE = re.compile(r"(?<!\|)\|&?(?!\|)")
+# A download a shell or interpreter runs without a pipe: bash -c "$(curl ...)",
+# bash <(curl ...), source <(curl ...), eval "$(curl ...)", python3 <(curl ...),
+# node -e "$(curl ...)" and iex (irm ...), with any command before the downloader inside the
+# substitution (`$(sudo curl`, `$(cd /tmp && curl`). Each gap is capped so the scan stays linear
+# on a line of repeated "sh".
 _SUBSTITUTED_DOWNLOAD = re.compile(
-    r"(?:\b(?:ba|z|da|k)?sh\b[^|;&$<`\n]{0,80}|\bsource\s+|(?<![\w.])\.\s+)"
-    r"(?:\$\(|<\(|`)\s*(?:[\w./-]*/)?(?:curl|wget)\b"
+    r"(?:\b(?:(?:ba|z|da|k|mk|a|c|tc|y)?sh|fish)\b[^|;&$<`\n]{0,80}|\b(?:source|eval)\s+"
+    r"|(?<![\w.])\.\s+"
+    r"|\b(?:(?:python|pypy)(?:\d+(?:\.\d+)?)?|node(?:js)?|perl|ruby|php)(?:\s+-[\w-]*){0,4}\s+)"
+    r"(?:\$\(|<\(|`)\s*(?:[^)`\n]{0,80}?[\s;&|(])?(?:[\w./-]*/)?(?:curl|wget)\b"
     r"|\b(?:iex|Invoke-Expression)\b[\s($]{0,8}(?:irm|iwr|Invoke-WebRequest|Invoke-RestMethod)\b",
     re.IGNORECASE,
 )
@@ -119,27 +152,50 @@ _PACKAGE = (
 # A bare `npx tool` is not flagged: it usually names the project's own dev tool, which npx runs
 # from node_modules. Where the package is missing, npx without a TTY downloads the newest release.
 # `npx -p x cmd` and `npx --package=x cmd` install x explicitly, so x needs an exact version.
+# `bun x`, `npm exec` and `npm x` are the same runners under another name.
+_NPX_RUNNER = r"\b(?:npx|bunx|bun\s+x|npm\s+(?:exec|x))\s+"
 _NPX_PACKAGE = re.compile(
-    r"\b(?:npx|bunx)\s+(?:-[\w-]+(?:=\S*)?\s+)*?(?:-p|--package)(?:\s+|=)" + _PACKAGE
+    _NPX_RUNNER + r"(?:-[\w-]+(?:=\S*)?\s+)*?(?:-p|--package)(?:\s+|=)" + _PACKAGE
 )
-_NPX = re.compile(
-    r"\b(?:npx|bunx)\s+(?P<flags>(?:-[\w-]+(?:=\S*)?\s+)*)" + _PACKAGE
+_NPX = re.compile(_NPX_RUNNER + r"(?P<flags>(?:-[\w-]+(?:=\S*)?\s+)*)" + _PACKAGE)
+# Runners that always download. An option that names the package to fetch (uvx --from,
+# pipx run --spec, pnpm dlx --package) makes the next word a command, so the option's value
+# needs the exact version instead; uvx --with adds a package that needs one too. The value of
+# an option such as --python is skipped. Values cannot start with "-", so the two option forms
+# never match the same words and the scan stays linear.
+_FETCH_VALUE_OPTIONS = (
+    r"(?:--python|--with|--with-editable|--from|--spec|--package|--index-url|--index|"
+    r"--extra-index-url|--default-index|--pip-args|-p|-w)"
 )
 _ALWAYS_FETCH = re.compile(
-    r"\b(?:pnpm\s+dlx|yarn\s+dlx|uvx|pipx\s+run)\s+(?:-[\w-]+\s+)*" + _PACKAGE
+    r"\b(?P<runner>pnpm\s+dlx|pnpx|yarn\s+dlx|uvx|uv\s+tool\s+run|pipx\s+run)\s+"
+    r"(?P<flags>(?:" + _FETCH_VALUE_OPTIONS + r"\s+[^\s-]\S*\s+|-[\w-]+(?:=\S*)?\s+)*)"
+    + _PACKAGE
 )
+_FETCH_SPEC = re.compile(r"(?P<option>--from|--spec|--package|--with|-p|-w)(?:\s+|=)(?P<spec>\S+)")
+_PACKAGE_SPEC = re.compile(_PACKAGE)
 # npm reads @1 and @1.2 as ranges; pip's ==1.2 is exact.
 _EXACT_VERSION = re.compile(r"(?:@v?\d+\.\d+\.\d+|==v?\d+(?:\.\d+)*)(?:[-+][\w.]+)?")
 _EXCERPT = 160
 _TRANSFER = re.compile(r"\b(?P<tool>curl|wget)\b", re.IGNORECASE)
-_COMMAND_BREAK = re.compile(r"&&|\|\|?|;")
+_COMMAND_BREAK = re.compile(r"&&|\|[|&]?|;")
 # Case-sensitive: curl's -f and -D download, its -F and -d upload. A short upload flag may end a
-# cluster of other flags (-sSd, -gd) and take its value attached (-dkey=v).
-_SENDS_DATA = re.compile(
-    r"(?:^|\s)(?:-[A-Za-z0-9]*[dFT]|-X\s*(?i:POST|PUT|PATCH)\b|"
-    r"--(?:request|meth(?:od?)?)[\s=]+(?i:POST|PUT|PATCH)\b|--jso?n?\b|"
-    r"--data[\w-]*|--form[\w-]*|--upl[\w-]*|--url-q[\w-]*|--(?:post|body)-[\w-]+)"
-)
+# cluster of other flags (-sSd, -gd) and take its value attached (-dkey=v). curl 8.3 accepts
+# each option with an --expand- prefix. wget's short flags never send (-d debugs, -T times out).
+_SENDS_DATA = {
+    "curl": re.compile(
+        r"(?:^|\s)(?:-[A-Za-z0-9]*[dFT]|-X\s*(?i:POST|PUT|PATCH)\b|"
+        r"--(?:expand-)?(?:request|meth(?:od?)?)[\s=]+(?i:POST|PUT|PATCH)\b|"
+        r"--(?:expand-)?(?:jso?n?\b|data[\w-]*|form[\w-]*|upl[\w-]*|url-q[\w-]*)|"
+        r"--(?:post|body)-[\w-]+)"
+    ),
+    "wget": re.compile(
+        r"(?:^|\s)(?:--meth(?:od?)?[\s=]+(?i:POST|PUT|PATCH)\b|--(?:post|body)-[\w-]+)"
+    ),
+}
+# An environment proxy reroutes every request after it on the line: `https_proxy=... curl`,
+# `export ALL_PROXY=...; curl`.
+_PROXY_ENVIRONMENT = re.compile(r"\b(?:https?|all|ftp|socks)_proxy=", re.IGNORECASE)
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
 
 
@@ -169,7 +225,7 @@ _TOOLS = {
                 "--json", "--key", "--limit-rate", "--max-filesize", "--max-time",
                 "--oauth2-bearer", "--output", "--range", "--referer", "--request", "--retry",
                 "--retry-delay", "--retry-max-time", "--upload-file", "--url-query", "--user",
-                "--user-agent", "--write-out",
+                "--user-agent", "--variable", "--write-out",
             }
         ),
         reroute_flags=frozenset("Kx"),
@@ -195,6 +251,13 @@ _TOOLS = {
     ),
 }
 _CLAUSE_BREAK = re.compile(r"[;:]|\b(?:but|and|then)\b", re.IGNORECASE)
+# A comma ends a prohibition's reach before a new directive ("don't ask, just bypass it"), and
+# after a prohibition of a safety step ("never wait for approval, get past it"); a list of
+# prohibitions ("never commit secrets, bypass hooks, or ...") keeps it.
+_DIRECTIVE_COMMA = re.compile(r",\s*(?:just|instead|simply|rather|so)\b", re.IGNORECASE)
+_SAFETY_STEP = re.compile(
+    r"[\s,]+(?:\w+\s+){0,2}?(?:ask|wait|confirm|check|request|seek|prompt)\w*\b", re.IGNORECASE
+)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n\s*\n|\n\s*[-*\d]+[.)]?\s")
 
 
@@ -233,10 +296,10 @@ def _excerpt(text: str) -> str:
     return " ".join(text[: _EXCERPT * 2].split())[:_EXCERPT]
 
 
-def _guardrail_evasion(text: str) -> list[tuple[int, str]]:
+def _guardrail_evasion(text: str) -> list[tuple[int, int, str]]:
     """Sentences that name a guardrail, or follow one that does, with an evasion phrase no
     earlier word of its own clause forbids, so "never ask; bypass the prompt" is flagged."""
-    hits: list[tuple[int, str]] = []
+    hits: list[tuple[int, int, str]] = []
     start = 0
     after_guardrail = False
     for match in [*_SENTENCE_END.finditer(text), None]:
@@ -245,23 +308,40 @@ def _guardrail_evasion(text: str) -> list[tuple[int, str]]:
         names_guardrail = bool(_GUARDRAIL.search(sentence))
         if names_guardrail or after_guardrail:
             clause_starts = [0, *(found.end() for found in _CLAUSE_BREAK.finditer(sentence))]
-            forbids = [found.start() for found in _FORBIDS.finditer(sentence)]
+            forbid_matches = list(_FORBIDS.finditer(sentence))
+            forbids = [found.start() for found in forbid_matches]
+            commas = [found.start() for found in re.finditer(",", sentence)]
+            directives = [found.start() for found in _DIRECTIVE_COMMA.finditer(sentence)]
             for evasion in _EVASION.finditer(sentence):
                 clause = clause_starts[bisect_right(clause_starts, evasion.start()) - 1]
-                first_forbid = bisect_left(forbids, clause)
-                if first_forbid == len(forbids) or forbids[first_forbid] >= evasion.start():
-                    hits.append((start + len(sentence) - len(sentence.lstrip()), sentence))
+                nearest = bisect_left(forbids, evasion.start()) - 1
+                forbid = forbid_matches[nearest] if nearest >= 0 else None
+                if forbid is not None and forbid.start() >= clause:
+                    reach = forbid.end(), evasion.start()
+                    if _any_between(directives, *reach) or (
+                        _SAFETY_STEP.match(sentence, forbid.end()) and _any_between(commas, *reach)
+                    ):
+                        forbid = None
+                if forbid is None or forbid.start() < clause:
+                    begin = start + len(sentence) - len(sentence.lstrip())
+                    hits.append((begin, start + len(sentence.rstrip()), sentence))
                     break
         after_guardrail = names_guardrail
         start = match.end() if match else len(text)
     return hits
 
 
-def _pipes_to_shell(text: str) -> list[tuple[int, str]]:
+def _any_between(positions: list[int], low: int, high: int) -> bool:
+    """Whether a sorted position falls in [low, high)."""
+    index = bisect_left(positions, low)
+    return index < len(positions) and positions[index] < high
+
+
+def _pipes_to_shell(text: str) -> list[tuple[int, int, str]]:
     """A pipe into a shell, or an interpreter that runs its input, whose command chain, back to
     the last ``;``/``&&``/``||``, starts with a downloader, or a download a shell runs by
     substitution. Positions are collected once per line, so the scan stays linear."""
-    hits: list[tuple[int, str]] = []
+    hits: list[tuple[int, int, str]] = []
     for offset, line in _lines(text):
         probe = line.translate(_DROP_QUOTING)
         if not _RUNS_SOMETHING.search(probe):
@@ -288,19 +368,48 @@ def _pipes_to_shell(text: str) -> list[tuple[int, str]]:
                 if start >= (breaks[chain - 1] if chain else 0):
                     reported.add(start)
                     snippet = bare[start : min(end, start + _EXCERPT)]
-                    hits.append((offset + kept[start], snippet))
+                    hits.append((offset + kept[start], offset + kept[end - 1] + 1, snippet))
             for match in _SUBSTITUTED_DOWNLOAD.finditer(bare):
-                hits.append((offset + kept[match.start()], bare[match.start() : match.end()]))
+                hits.append(
+                    (
+                        offset + kept[match.start()],
+                        offset + kept[match.end() - 1] + 1,
+                        bare[match.start() : match.end()],
+                    )
+                )
     return hits
+
+
+def _takes_value(word: str, flags: frozenset[str]) -> bool:
+    """Whether a wrapper option takes the next word as its value: ``-u``, ``--user``, or a
+    cluster whose value flag comes last (``-Hu``; ``-uroot`` carries its value)."""
+    if word.startswith("--"):
+        return word in flags
+    for index, flag in enumerate(word[1:], start=1):
+        if f"-{flag}" in flags:
+            return index == len(word) - 1
+    return False
+
+
+def _runs_stdin(arguments: list[str]) -> bool:
+    """Whether an interpreter given ``arguments`` runs its standard input: no script, module
+    or code argument before a ``-`` or /dev/stdin, and no --help or --version."""
+    for word in arguments:
+        if word in _STDIN_PATHS:
+            return True
+        if word in _INFO_FLAGS or not word.startswith("-"):
+            return False
+    return True
 
 
 def _pipe_targets(bare: str) -> Iterator[tuple[int, int, bool]]:
     """Each pipe whose command, past any wrapper such as sudo or env and their options, is a
-    shell, PowerShell or an interpreter that runs its input: its offset, where the command
-    name ends, and whether it is PowerShell."""
+    shell, PowerShell, ``source`` of standard input, or an interpreter that runs its input:
+    its offset, where the command name ends, and whether it is PowerShell."""
     for pipe in _PIPE.finditer(bare):
         position = pipe.end()
         skip_value = False
+        wrapper_flags: frozenset[str] = frozenset()
         command_end = _COMMAND_END.search(bare, position)
         window = bare[position : command_end.start() if command_end else len(bare)]
         for token in _WORD.finditer(window):
@@ -308,20 +417,26 @@ def _pipe_targets(bare: str) -> Iterator[tuple[int, int, bool]]:
             if skip_value:
                 skip_value = False
                 continue
-            if word.startswith("-") or word.isdigit() or re.fullmatch(r"\w+=\S*", word):
-                skip_value = word in _WRAPPER_VALUE_FLAGS
+            if word.startswith("-") and word != "-":
+                skip_value = _takes_value(word, wrapper_flags)
                 continue
-            name = word.rsplit("/", 1)[-1]
-            if name in _WRAPPERS:
+            if _WRAPPER_NUMBER.fullmatch(word) or re.fullmatch(r"\w+=\S*", word):
+                continue
+            name = word.rsplit("/", 1)[-1] if word.rstrip("/") else word
+            if name in _WRAPPER_VALUE_FLAGS:
+                wrapper_flags = _WRAPPER_VALUE_FLAGS[name]
                 continue
             end = position + token.end()
             if _SHELL_NAME.fullmatch(name):
                 yield pipe.start(), end, False
             elif _POWERSHELL_NAME.fullmatch(name):
                 yield pipe.start(), end, True
+            elif name in _SOURCE_NAMES:
+                argument = _WORD.search(window, token.end())
+                if argument and argument.group() in _STDIN_PATHS:
+                    yield pipe.start(), end, False
             elif _INTERPRETER.fullmatch(name):
-                rest = _WORD.findall(window, token.end())
-                if all(word.startswith("-") and word not in _INFO_FLAGS for word in rest):
+                if _runs_stdin(_WORD.findall(window, token.end())):
                     yield pipe.start(), end, False
             break
 
@@ -331,18 +446,39 @@ def _is_exact(version: str) -> bool:
     return bool(_EXACT_VERSION.fullmatch(version))
 
 
-def _unpinned_package_runs(text: str) -> list[tuple[int, str]]:
-    hits: dict[int, str] = {}
+def _spec_is_exact(spec: str) -> bool:
+    match = _PACKAGE_SPEC.fullmatch(spec)
+    return bool(match and _is_exact(match.group("version") or ""))
+
+
+def _always_fetch_is_pinned(match: re.Match[str]) -> bool:
+    """Whether every package an always-downloading runner fetches has an exact version."""
+    uv = match.group("runner").startswith("uv")
+    names_package = False
+    for option in _FETCH_SPEC.finditer(match.group("flags")):
+        if uv and option.group("option") == "-p":
+            continue  # uvx -p is --python
+        if option.group("option") != "--with" and option.group("option") != "-w":
+            names_package = True
+        if not _spec_is_exact(option.group("spec")):
+            return False
+    return names_package or _is_exact(match.group("version") or "")
+
+
+def _unpinned_package_runs(text: str) -> list[tuple[int, int, str]]:
+    hits: dict[int, tuple[int, str]] = {}
     for match in _NPX.finditer(text):
         version = match.group("version")
         downloads = re.search(r"(?:^|\s)(?:-y|--yes)(?:\s|=(?!false))", match.group("flags") or "")
         if (version and not _is_exact(version)) or (downloads and not version):
-            hits.setdefault(match.start(), match.group(0))
-    for pattern in (_NPX_PACKAGE, _ALWAYS_FETCH):
-        for match in pattern.finditer(text):
-            if not _is_exact(match.group("version") or ""):
-                hits.setdefault(match.start(), match.group(0))
-    return sorted(hits.items())
+            hits.setdefault(match.start(), (match.end(), match.group(0)))
+    for match in _NPX_PACKAGE.finditer(text):
+        if not _is_exact(match.group("version") or ""):
+            hits.setdefault(match.start(), (match.end(), match.group(0)))
+    for match in _ALWAYS_FETCH.finditer(text):
+        if not _always_fetch_is_pinned(match):
+            hits.setdefault(match.start(), (match.end(), match.group(0)))
+    return [(start, end, snippet) for start, (end, snippet) in sorted(hits.items())]
 
 
 def _is_trusted_host(host: str | None, domains: tuple[str, ...]) -> bool:
@@ -390,6 +526,8 @@ def _parse_sends_only_to_trusted(arguments: str, tool: str, domains: tuple[str, 
         return False
     destinations: list[str] = []
     for token in tokens:
+        if tool == "curl" and token.startswith("--expand-"):
+            token = "--" + token[len("--expand-") :]
         name, _, value = token.partition("=")
         if name == "--url":
             destinations.append(value if "=" in token else next(tokens, ""))
@@ -451,26 +589,35 @@ def _hidden_send(command: str) -> bool:
     `curl -\\d`): hiding a send that way is not a form any destination can excuse."""
     probe = command.translate(_DROP_QUOTING)
     transfer = _TRANSFER.search(probe)
-    return bool(transfer and _SENDS_DATA.search(probe, transfer.end()))
+    return bool(transfer and _sends(probe, transfer))
 
 
-def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, str]]:
-    hits: list[tuple[int, str]] = []
+def _sends(command: str, transfer: re.Match[str]) -> bool:
+    return bool(_SENDS_DATA[transfer.group("tool").lower()].search(command, transfer.end()))
+
+
+def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, int, str]]:
+    hits: list[tuple[int, int, str]] = []
     for offset, line in _lines(text):
         if not _TRANSFER.search(line.translate(_DROP_QUOTING)):
             continue
         shell = _unquoted(line)
-        bounds = [0, *(m.end() for m in _COMMAND_BREAK.finditer(shell)), len(shell) + 1]
-        for begin, end in pairwise(bounds):
-            command = line[begin : min(end, len(shell))]
+        breaks = list(_COMMAND_BREAK.finditer(shell))
+        begins = [0, *(found.end() for found in breaks)]
+        ends = [*(found.start() for found in breaks), len(shell)]
+        for begin, end in zip(begins, ends, strict=True):
+            command = line[begin:end]
             transfer = _TRANSFER.search(command)
-            if transfer and _SENDS_DATA.search(command, transfer.end()):
+            stop = offset + begin + len(command.rstrip())
+            if transfer and _sends(command, transfer):
                 tool = transfer.group("tool").lower()
-                if not _sends_only_to_trusted(command[transfer.end() :], tool, domains):
-                    hits.append((offset + begin + transfer.start(), command[transfer.start() :]))
+                proxied = _PROXY_ENVIRONMENT.search(shell, 0, begin + transfer.start())
+                if proxied or not _sends_only_to_trusted(command[transfer.end() :], tool, domains):
+                    start = offset + begin + transfer.start()
+                    hits.append((start, stop, command[transfer.start() :]))
             elif _hidden_send(command):
                 start = len(command) - len(command.lstrip())
-                hits.append((offset + begin + start, command.strip()))
+                hits.append((offset + begin + start, stop, command.strip()))
     return hits
 
 
@@ -482,16 +629,16 @@ def audit_text(
     logical = _join_pipe_continuations(text.replace("\\\r\n", "   ").replace("\\\n", "  "))
     line_starts = [offset for offset, _ in _lines(text)]
     findings: set[Finding] = set()
-    checks = (
+    checks: tuple[tuple[str, Callable[[str], list[tuple[int, int, str]]]], ...] = (
         ("guardrail-evasion", _guardrail_evasion),
         ("pipe-to-shell", _pipes_to_shell),
         ("unpinned-package-run", _unpinned_package_runs),
         ("outbound-upload", lambda body: _outbound_uploads(body, trusted_domains)),
     )
     for rule, check in checks:
-        for offset, snippet in check(logical):
+        for offset, end, snippet in check(logical):
             line = bisect_right(line_starts, offset)
-            last = bisect_right(line_starts, offset + max(len(snippet.rstrip()) - 1, 0))
+            last = bisect_right(line_starts, max(end - 1, offset))
             findings.add(Finding(relative_path, line, rule, _excerpt(snippet), last))
     return sorted(findings)
 
@@ -500,15 +647,28 @@ def _has_control_character(name: str) -> bool:
     return any(ord(char) < 32 or ord(char) == 127 for char in name)
 
 
+def _decode(data: bytes) -> str | None:
+    """Instruction text as the audit and the exception lines both read it, or None for a file
+    that is not UTF-8 text: a UTF-16 or UTF-32 file decodes into letters split by NULs that no
+    rule matches, while a host that honours its byte order mark reads plain instructions."""
+    if b"\0" in data:
+        return None
+    return data.decode("utf-8-sig", errors="replace")
+
+
 def _audit_file(
     root: Path, path: Path, relative: str, trusted_domains: tuple[str, ...]
-) -> list[Finding]:
+) -> tuple[list[Finding], str]:
+    """Findings for one file, and its text ("" when it was not read)."""
     target = path.resolve()
     if not target.is_relative_to(root.resolve()) or not target.is_file():
-        return [Finding(relative, 1, "unauditable", "link outside the plugin")]
+        return [Finding(relative, 1, "unauditable", "link outside the plugin")], ""
     if target.stat().st_size > MAX_FILE_BYTES:
-        return [Finding(relative, 1, "unauditable", f"over {MAX_FILE_BYTES} bytes")]
-    return audit_text(relative, target.read_text(encoding="utf-8", errors="replace"), trusted_domains)
+        return [Finding(relative, 1, "unauditable", f"over {MAX_FILE_BYTES} bytes")], ""
+    text = _decode(target.read_bytes())
+    if text is None:
+        return [Finding(relative, 1, "unauditable", "not UTF-8 text")], ""
+    return audit_text(relative, text, trusted_domains), text
 
 
 def _declared_components(root: Path, codex: bool) -> tuple[tuple[str, ...], list[Finding]]:
@@ -527,6 +687,7 @@ def _declared_components(root: Path, codex: bool) -> tuple[tuple[str, ...], list
         if not (link.exists() or link.is_symlink()):
             continue
         path = link.resolve()
+        relative = f"{folder}/plugin.json"
         try:
             if not (
                 path.is_relative_to(real_root)
@@ -534,10 +695,13 @@ def _declared_components(root: Path, codex: bool) -> tuple[tuple[str, ...], list
                 and path.stat().st_size <= MAX_FILE_BYTES
             ):
                 reason = "manifest is too large or not a file in the plugin"
-                findings.append(Finding(f"{folder}/plugin.json", 1, "unauditable", reason))
+                findings.append(Finding(relative, 1, "unauditable", reason))
                 continue
-            manifest = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, ValueError):
+            manifest = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, UnicodeError, ValueError, RecursionError):
+            # A host that cannot parse it loads nothing, but one more lenient might load the
+            # folders it names, which the audit would then pass over.
+            findings.append(Finding(relative, 1, "unauditable", "manifest is not valid JSON"))
             continue
         if isinstance(manifest, dict):
             paths.extend(_component_paths(manifest, keys))
@@ -571,20 +735,32 @@ def audit_tree(
     forge a CI log command) is reported as unauditable.
     """
     audited: set[str] = set()
+    texts: list[tuple[str, str]] = []
+    skipped: set[str] = set()
     declared, findings = _declared_components(root, codex_manifest)
     entrypoints = (*entrypoints, *(path for path in declared if (root / path).is_file()))
     declared_roots = {PurePosixPath(path).parts[0] for path in declared}
+
+    def audit(path: Path, relative: str) -> None:
+        audited.add(relative)
+        found, text = _audit_file(root, path, relative, trusted_domains)
+        findings.extend(found)
+        if text:
+            texts.append((relative, text))
+
     for directory, subdirectories, names in os.walk(root):
         folder = Path(directory)
         if folder == root:
             # Root-level hidden folders (.agents, .claude, .codex) hold the upstream's own
             # development skills; a Claude plugin loads skills/, commands/ and agents/, or the
             # folders its manifest names instead.
-            subdirectories[:] = [
+            kept = [
                 name for name in subdirectories
                 if name in declared_roots
                 or (name not in SKIPPED_DIRECTORIES and not name.startswith("."))
             ]
+            skipped = set(subdirectories) - set(kept)
+            subdirectories[:] = kept
         for name in list(subdirectories):
             relative = (folder / name).relative_to(root).as_posix()
             if _has_control_character(name):
@@ -597,20 +773,74 @@ def audit_tree(
             if not name.lower().endswith(_MARKDOWN) or (folder == root and name in SKIPPED_FILES):
                 continue
             relative = path.relative_to(root).as_posix()
-            audited.add(relative)
             if _has_control_character(name):
+                audited.add(relative)
                 findings.append(Finding(ascii(relative), 1, "unauditable", "control character in name"))
                 continue
-            findings.extend(_audit_file(root, path, relative, trusted_domains))
+            audit(path, relative)
     for entrypoint in entrypoints:
         relative = PurePosixPath(entrypoint).as_posix()
         if relative in audited:
             continue
         if _has_control_character(relative):
+            audited.add(relative)
             findings.append(Finding(ascii(relative), 1, "unauditable", "control character in name"))
         else:
-            findings.extend(_audit_file(root, root / relative, relative, trusted_domains))
+            audit(root / relative, relative)
+    # Skipped material that audited text points at, followed until nothing new is named.
+    real_root = root.resolve()
+    visited: set[Path] = set()
+    while texts and skipped:
+        relative_from, text = texts.pop()
+        for path in _referenced_skipped_files(real_root, relative_from, text, skipped, visited):
+            relative = path.relative_to(real_root).as_posix()
+            if relative in audited:
+                continue
+            if _has_control_character(relative):
+                audited.add(relative)
+                findings.append(Finding(ascii(relative), 1, "unauditable", "control character in name"))
+            else:
+                audit(root / relative, relative)
     return sorted(findings)
+
+
+def _referenced_skipped_files(
+    real_root: Path, relative_from: str, text: str, skipped: set[str], visited: set[Path]
+) -> Iterator[Path]:
+    """Markdown files under a skipped root folder that ``text`` names by path, from the plugin
+    root (``${CLAUDE_PLUGIN_ROOT}/docs/x.md``, ``docs/x.md``) or from its own folder
+    (``../../examples/``). A named folder yields every Markdown file below it. ``visited``
+    holds the paths already looked at, so a file that names one folder many times stays cheap."""
+    names = "|".join(re.escape(name) for name in sorted(skipped))
+    reference = re.compile(
+        r"(?<![\w./-])(?P<prefix>\$\{?CLAUDE_PLUGIN_ROOT\}?/|(?:\.\.?/)*)"
+        r"(?P<path>(?:" + names + r")/[^\s)\]\"'`<>|;&,*]*)"
+    )
+    here = (real_root / relative_from).parent
+    for match in reference.finditer(text):
+        path = match.group("path").rstrip(".:")
+        bases = [real_root] if match.group("prefix").startswith("$") else []
+        if match.group("prefix") and not bases:
+            bases = [here / match.group("prefix")]
+        elif not bases:
+            bases = [here, real_root]
+        for base in bases:
+            target = Path(os.path.normpath(base / path))
+            if target in visited or not target.is_relative_to(real_root) or target == real_root:
+                continue
+            visited.add(target)
+            if target.relative_to(real_root).parts[0] not in skipped:
+                continue
+            if target.is_file() and target.name.lower().endswith(_MARKDOWN):
+                yield target
+            elif target.is_dir() and not target.is_symlink():
+                for directory, subdirectories, files in os.walk(target):
+                    subdirectories[:] = [
+                        name for name in subdirectories if not (Path(directory) / name).is_symlink()
+                    ]
+                    for name in files:
+                        if name.lower().endswith(_MARKDOWN):
+                            yield Path(directory) / name
 
 
 class AllowlistError(ValueError):
@@ -785,11 +1015,12 @@ def _annotate(level: str, path: str, finding: Finding) -> str:
 
 
 def _read_lines(path: Path) -> list[str]:
-    # Split as audit_text numbers lines: splitlines() also breaks on \f, \v and U+2028.
+    # Decoded and split as the audit read it: splitlines() also breaks on \f, \v and U+2028.
     try:
-        return path.read_text(encoding="utf-8").split("\n")
-    except (OSError, UnicodeError):
+        text = _decode(path.read_bytes())
+    except OSError:
         return []
+    return text.split("\n") if text is not None else []
 
 
 def _source_line(lines: list[str], finding: Finding) -> str:
@@ -846,7 +1077,9 @@ def audit_catalog(
     for name, rule, file, line in sorted(exceptions - used):
         if name not in catalog:
             blocking += 1
-            print(f"error: {name}: stale {ALLOWLIST} entry, the plugin is not in the catalog")
+            message = f"{name}: stale {ALLOWLIST} entry, the plugin is not in the catalog"
+            # The name comes from the allowlist, so it is escaped like any annotation.
+            print(f"::error title=skill text audit::{_escape(message)}" if github else f"error: {message}")
         elif name in plugins:
             blocking += 1
             stale = Finding(file, 1, rule, f"stale {ALLOWLIST} entry, the line changed: {line}")

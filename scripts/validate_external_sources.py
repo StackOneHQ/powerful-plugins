@@ -127,11 +127,11 @@ def check_audit(
     used: set[Exception_] = set()
     for plugin in sorted(plugins, key=lambda item: item.name):
         found = findings.get(plugin.name, [])
-        open_findings = unreviewed(plugin.name, plugin.sha, found, allowlist)
         for finding in found:
-            if finding not in open_findings:
-                used.add(Exception_(plugin.name, plugin.sha, finding.rule, finding.file))
-        for finding in open_findings:
+            entry = Exception_(plugin.name, plugin.sha, finding.rule, finding.file)
+            if entry in allowlist:
+                used.add(entry)
+        for finding in unreviewed(plugin.name, plugin.sha, found, allowlist):
             problems.append(
                 f"{plugin.name}@{plugin.sha[:8]}: {finding.file}:{finding.line}: "
                 f"{finding.rule}: {finding.excerpt}"

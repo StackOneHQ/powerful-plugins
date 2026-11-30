@@ -98,8 +98,11 @@ jobs:
 
       - name: Audit the instructions this repository's plugins give the agent
         # Guardrail evasion, pipe-to-shell and unauditable files fail; the other rules annotate the pull request.
-        # A pull request audits the plugins it changes; main audits them all.
-        run: python scripts/audit_skill_text.py --catalog . ${GITHUB_BASE_REF:+--base "origin/$GITHUB_BASE_REF"}
+        # A pull request audits the plugins it changes, including the runs Sync Codex Plugins
+        # dispatches for one (which have no GITHUB_BASE_REF); main audits them all.
+        env:
+          AUDIT_BASE: ${{ github.base_ref || (inputs.pr_number && 'main') || '' }}
+        run: python scripts/audit_skill_text.py --catalog . ${AUDIT_BASE:+--base "origin/$AUDIT_BASE"}
 
       - name: Validate shell scripts
         run: |
