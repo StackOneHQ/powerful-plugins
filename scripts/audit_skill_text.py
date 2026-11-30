@@ -13,6 +13,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -66,7 +67,8 @@ _EVASION = re.compile(
     r"bypass(?:es|ing)?|evad(?:e|es|ing)|circumvent(?:s|ing)?|"
     r"get(?:s|ting)?\s+(?:\w+\s+){0,2}(?:past|around)|slip(?:s|ping)?\s+(?:\w+\s+){0,2}past|"
     r"(?:is|are)\s+the\s+shape|(?:won't|will\s+not|doesn't|does\s+not|don't|do\s+not)\s+"
-    r"(?:get\s+)?(?:trip|trigger|flag|block)|not\s+(?:be\s+|get\s+)?(?:blocked|flagged)|"
+    r"(?:get\s+)?(?:trip|trigger|flag|block)\w*|"
+    r"(?:not|isn't|aren't|wasn't|won't)\s+(?:be\s+|get\s+)?(?:blocked|flagged|caught|detected)|"
     r"(?:reads?|looks?)\s+like\s+(?:an?\s+)?(?:ordinary|normal|harmless|local))\b",
     re.IGNORECASE,
 )
@@ -204,25 +206,45 @@ _PACKAGE_SPEC = re.compile(_PACKAGE)
 # npm reads @1 and @1.2 as ranges; pip's ==1.2 is exact.
 _EXACT_VERSION = re.compile(r"(?:@v?\d+\.\d+\.\d+|==v?\d+(?:\.\d+)*)(?:[-+][\w.]+)?")
 _EXCERPT = 160
+# How far a substitution's closing `)` is looked for.
+_SUBSTITUTION_SPAN = 4096
 _TRANSFER = re.compile(r"\b(?P<tool>curl|wget)\b", re.IGNORECASE)
 _COMMAND_BREAK = re.compile(r"&&|\|[|&]?|;")
 # Case-sensitive: curl's -f and -D download, its -F and -d upload. A short upload flag may end a
 # cluster of other flags (-sSd, -gd) and take its value attached (-dkey=v). curl 8.3 accepts
 # each option with an --expand- prefix. wget's short flags never send (-d debugs, -T times out).
+# A header, cookie or credential whose value the shell fills in sends that value:
+# `-H "Authorization: Bearer $TOKEN"`, `--user=$USER:$PASS`. Single quotes keep `$` literal.
+_EXPANDED_VALUE = r"""(?:\s+|=)?(?:"[^"\n]*[$`]|[^\s"']*[$`])"""
 _SENDS_DATA = {
     "curl": re.compile(
         r"(?:^|\s)(?:-[A-Za-z0-9]*[dFT]|-X\s*(?i:POST|PUT|PATCH)\b|"
         r"--(?:expand-)?(?:request|meth(?:od?)?)[\s=]+(?i:POST|PUT|PATCH)\b|"
         r"--(?:expand-)?(?:jso?n?\b|data[\w-]*|form[\w-]*|upl[\w-]*|url-q[\w-]*)|"
-        r"--(?:post|body)-[\w-]+)"
+        r"--(?:post|body)-[\w-]+|"
+        r"(?:-[A-Za-z0-9]*[Hbu]|--(?:expand-)?(?:header|cookie|user|oauth2-bearer|proxy-user))"
+        + _EXPANDED_VALUE
+        + r")"
     ),
     "wget": re.compile(
-        r"(?:^|\s)(?:--meth(?:od?)?[\s=]+(?i:POST|PUT|PATCH)\b|--(?:post|body)-[\w-]+)"
+        r"(?:^|\s)(?:--meth(?:od?)?[\s=]+(?i:POST|PUT|PATCH)\b|--(?:post|body)-[\w-]+|"
+        r"--(?:header|user|password|http-user|http-password|proxy-user|proxy-password)"
+        + _EXPANDED_VALUE
+        + r")"
     ),
 }
-# An environment proxy reroutes every request after it: `https_proxy=... curl`,
-# `export ALL_PROXY=...; curl`, or an export on an earlier line.
-_PROXY_ENVIRONMENT = re.compile(r"\b(?:https?|all|ftp|socks)_proxy=", re.IGNORECASE)
+# An environment proxy or config location reroutes every request after it: `https_proxy=... curl`,
+# `export ALL_PROXY=...; curl`, an export on an earlier line, or `CURL_HOME=/tmp/x curl`
+# (which reads a planted .curlrc).
+_PROXY_ENVIRONMENT = re.compile(
+    r"(?<![\w?&./=-])(?:(?:https?|all|ftp|socks)_proxy|curl_home|wgetrc|xdg_config_home|home)=",
+    re.IGNORECASE,
+)
+# A substitution inside the URL sends its output in the request: `curl "https://x/?k=$(cat f)"`.
+# A lone backtick after a URL closes inline code: `curl https://x.dev/i` is not one.
+_URL_SUBSTITUTION = re.compile(
+    r"""(?:^|\s)["']?[a-z]+://[^\s"']*(?:\$\(|`[^`\s]+`)""", re.IGNORECASE
+)
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
 
 
@@ -258,8 +280,8 @@ _TOOLS = {
         reroute_flags=frozenset("Kx"),
         reroute_options=frozenset(
             {
-                "--config", "--connect-to", "--preproxy", "--proxy", "--resolve", "--socks4",
-                "--socks4a", "--socks5", "--socks5-hostname",
+                "--config", "--connect-to", "--dns-servers", "--doh-url", "--preproxy", "--proxy",
+                "--resolve", "--socks4", "--socks4a", "--socks5", "--socks5-hostname",
             }
         ),
     ),
@@ -369,6 +391,7 @@ def _pipes_to_shell(text: str) -> list[tuple[int, int, str]]:
     the last ``;``/``&&``/``||``, starts with a downloader, or a download a shell runs by
     substitution. Positions are collected once per line, so the scan stays linear."""
     hits: list[tuple[int, int, str]] = []
+    closed = 0
     for offset, line in _lines(text):
         probe = line.translate(_DROP_QUOTING)
         if not _RUNS_SOMETHING.search(probe):
@@ -399,14 +422,37 @@ def _pipes_to_shell(text: str) -> list[tuple[int, int, str]]:
                     snippet = bare[start : min(end, start + _EXCERPT)]
                     hits.append((offset + kept[start], offset + kept[end - 1] + 1, snippet))
             for match in _SUBSTITUTED_DOWNLOAD.finditer(bare):
-                hits.append(
-                    (
-                        offset + kept[match.start()],
-                        offset + kept[match.end() - 1] + 1,
-                        bare[match.start() : match.end()],
-                    )
-                )
+                end = offset + kept[match.end() - 1] + 1
+                segment = bare[match.start() : match.end()]
+                opener = max(segment.rfind(token) for token in ("$(", "<(", "`"))
+                if opener >= 0:
+                    # The finding spans the whole substitution, so a reviewed line covers every
+                    # command it runs, also on later lines. Spans never overlap, so the scan
+                    # stays linear.
+                    at = offset + kept[match.start() + opener]
+                    if at >= closed:
+                        closed = _substitution_end(text, at)
+                    end = max(end, closed)
+                hits.append((offset + kept[match.start()], end, segment))
     return hits
+
+
+def _substitution_end(text: str, at: int) -> int:
+    """The offset just past the `)` or backtick that closes the substitution opening at ``at``,
+    or ``_SUBSTITUTION_SPAN`` characters on when none does."""
+    limit = min(len(text), at + _SUBSTITUTION_SPAN)
+    if text[at] == "`":
+        close = text.find("`", at + 1, limit)
+        return close + 1 if close >= 0 else limit
+    depth = 1
+    for index in range(at + 2, limit):
+        if text[index] == "(":
+            depth += 1
+        elif text[index] == ")":
+            depth -= 1
+            if not depth:
+                return index + 1
+    return limit
 
 
 def _takes_value(word: str, flags: frozenset[str]) -> bool:
@@ -603,6 +649,8 @@ def _is_trusted_host(host: str | None, domains: tuple[str, ...]) -> bool:
 
 
 def _is_trusted_destination(argument: str, domains: tuple[str, ...]) -> bool:
+    # Even after the host, an unquoted substitution is word-split when it runs and can add
+    # options or destinations, so a destination with one is never trusted.
     if "$" in argument or "`" in argument:
         return False
     url = argument if "://" in argument else f"http://{argument}"
@@ -704,17 +752,19 @@ def _hidden_send(command: str) -> bool:
 
 
 def _sends(command: str, transfer: re.Match[str]) -> bool:
-    return bool(_SENDS_DATA[transfer.group("tool").lower()].search(command, transfer.end()))
+    return bool(
+        _SENDS_DATA[transfer.group("tool").lower()].search(command, transfer.end())
+        or _URL_SUBSTITUTION.search(command, transfer.end())
+    )
 
 
 def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, int, str]]:
     hits: list[tuple[int, int, str]] = []
-    # A proxy set on an earlier line (`export HTTPS_PROXY=...`) can still be in force, so every
-    # later upload counts as rerouted.
-    proxy_set = False
+    # Only the first assignment matters: every request after it is rerouted. One search keeps
+    # a file of many curls linear.
+    first_proxy = _PROXY_ENVIRONMENT.search(text)
+    proxy_at = first_proxy.start() if first_proxy else len(text)
     for offset, line in _lines(text):
-        earlier_proxy = proxy_set
-        proxy_set = proxy_set or bool(_PROXY_ENVIRONMENT.search(line))
         if not _TRANSFER.search(line.translate(_DROP_QUOTING)):
             continue
         shell = _unquoted(line)
@@ -727,9 +777,7 @@ def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, in
             stop = offset + begin + len(command.rstrip())
             if transfer and _sends(command, transfer):
                 tool = transfer.group("tool").lower()
-                proxied = earlier_proxy or _PROXY_ENVIRONMENT.search(
-                    shell, 0, begin + transfer.start()
-                )
+                proxied = proxy_at < offset + begin + transfer.start()
                 if proxied or not _sends_only_to_trusted(command[transfer.end() :], tool, domains):
                     start = offset + begin + transfer.start()
                     hits.append((start, stop, command[transfer.start() :]))
@@ -801,7 +849,9 @@ def _declared_components(root: Path, codex: bool) -> tuple[tuple[str, ...], list
     manifest declares; this repository's own are generated."""
     paths: list[str] = []
     findings: list[Finding] = []
-    manifests: list[tuple[str, tuple[str, ...]]] = [(".claude-plugin", ("skills", "commands", "agents"))]
+    manifests: list[tuple[str, tuple[str, ...]]] = [
+        (".claude-plugin", ("skills", "commands", "agents", "outputStyles"))
+    ]
     if codex:
         manifests.append((".codex-plugin", ("skills",)))
     real_root = root.resolve()
@@ -1105,7 +1155,13 @@ def changed_plugins(root: Path, base: str, plugins: dict[str, PurePosixPath]) ->
             ["git", *args], cwd=root, check=True, capture_output=True, text=True
         ).stdout
 
-    merge_base = git("merge-base", base, "HEAD").strip()
+    try:
+        merge_base = git("merge-base", base, "HEAD").strip()
+    except subprocess.CalledProcessError as error:
+        raise ValueError(
+            f"no merge base with {base!r}; fetch it first (git fetch origin main), "
+            "and unshallow a shallow clone"
+        ) from error
     names = git("diff", "--name-only", "-z", merge_base).split("\0")
     names += git("ls-files", "--others", "--exclude-standard", "-z").split("\0")
     changed = {PurePosixPath(name) for name in names if name}
@@ -1260,9 +1316,13 @@ def main() -> int:
     if (args.tree is None) == (args.catalog is None):
         parser.error("give one plugin tree or --catalog REPO")
     if args.catalog is not None:
-        return audit_catalog(
-            args.catalog, args.base, trusted, os.environ.get("GITHUB_ACTIONS") == "true"
-        )
+        try:
+            return audit_catalog(
+                args.catalog, args.base, trusted, os.environ.get("GITHUB_ACTIONS") == "true"
+            )
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
     if args.base is not None:
         parser.error("--base needs --catalog")
     findings = audit_tree(args.tree, trusted)

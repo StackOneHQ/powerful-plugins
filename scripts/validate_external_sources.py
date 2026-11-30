@@ -146,6 +146,15 @@ def check_audit(
     return problems
 
 
+def _one_line(text: str) -> str:
+    """``text`` with control characters escaped: allowlist fields and upstream names are
+    attacker text, and a line break in one could start a CI log command (``::error::``)."""
+    return "".join(
+        char.encode("unicode_escape").decode("ascii") if ord(char) < 32 or ord(char) == 127 else char
+        for char in text
+    )
+
+
 def validate(root: Path, jobs: int) -> tuple[int, int]:
     root = root.resolve()
     try:
@@ -165,7 +174,7 @@ def validate(root: Path, jobs: int) -> tuple[int, int]:
         raise GenerationError(
             "external skill audit: instructions nobody has reviewed at this pin "
             f"(accept each in {AUDIT_ALLOWLIST} with a rationale, or drop the pin):\n  "
-            + "\n  ".join(problems)
+            + "\n  ".join(_one_line(problem) for problem in problems)
         )
     return len(plugins), len(grouped)
 

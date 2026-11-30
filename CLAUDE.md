@@ -203,13 +203,15 @@ full procedure.
 A pin fixes the text of an upstream skill, not what that text runs or sends, so the validator
 also reads every Markdown file a pinned plugin ships, except repository material at its root
 such as `README.md`, `docs/` and `tests/` that no manifest or entrypoint mapping declares and no
-audited file points at by path (`${CLAUDE_PLUGIN_ROOT}/docs/setup.md`, `../../examples/`)
+audited file points at by path (`${CLAUDE_PLUGIN_ROOT}/docs/setup.md`, `../../examples/`,
+`${CLAUDE_PLUGIN_ROOT}/AGENTS.md`)
 (`scripts/audit_skill_text.py`). It fails on text
 that tells the agent to get a command past a safety classifier or permission prompt, a download
 piped into a shell or into an interpreter that runs its input
 (`| python3`, `| node - arg`, `| source /dev/stdin`), a package run that downloads whatever
 version is newest (`npx x@latest`, `npx -y x`, `pnpm dlx x`, `uvx --from x cmd`), a `curl` that
-sends data to a remote host (or through a proxy set in the environment), and a file it cannot
+sends data to a remote host (a body or upload, a header or credential the shell fills in, a
+substitution in the URL, or anything after a proxy or `CURL_HOME` set earlier in the file), and a file it cannot
 read (too large, not UTF-8 text, a manifest that is not valid JSON, a symlinked folder, or a
 link out of the plugin). Read the flagged passage, then
 either accept it in `.external-skill-audit-allowlist.json` (plugin, pinned `sha`, rule, file
@@ -220,12 +222,12 @@ removed its entries.
 The `validate` check runs the same audit on the plugins in this repository that a pull request
 changes, including uncommitted files and plugins whose catalog source is new or points at another folder
 (`--catalog . --base origin/main`). Guardrail evasion, a download run by a shell or interpreter (piped, or
-through `bash -c "$(curl ...)"`, `eval "$(curl ...)"` and `<(curl ...)`) and an unauditable file fail the check; the
+through `bash -c "$(curl ...)"`, `eval "$(curl ...)"`, `<(curl ...)` and `bash <<< "$(curl ...)"`) and an unauditable file fail the check; the
 other rules are warnings on the pull request, so fix or explain each one. When a blocking finding
 in a plugin here is the point of that plugin, accept it under `reviewed_local` in
 `.external-skill-audit-allowlist.json` (plugin, rule, file, the whole trimmed source
 line and a rationale; a finding that spans several lines, such as a sentence or a command
-continued after a trailing `|` or `\`, joins them with spaces, and so does every further line a
+continued after a trailing `|` or `\` or a `$(` that closes on a later line, joins them with spaces, and so does every further line a
 trailing `\` continues it onto). The entry stops matching when any of those lines changes, and an
 entry that no longer matches fails.
 
