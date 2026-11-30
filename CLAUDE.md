@@ -202,7 +202,8 @@ full procedure.
 
 A pin fixes the text of an upstream skill, not what that text runs or sends, so the validator
 also reads every Markdown file a pinned plugin ships, except repository material at its root
-such as `README.md`, `docs/` and `tests/` (`scripts/audit_skill_text.py`). It fails on text
+such as `README.md`, `docs/` and `tests/` that no manifest or entrypoint mapping declares
+(`scripts/audit_skill_text.py`). It fails on text
 that tells the agent to get a command past a safety classifier or permission prompt, a download
 piped into a shell, a package run that downloads whatever version is newest (`npx x@latest`,
 `npx -y x`, `pnpm dlx x`), a `curl` that sends data to a remote host, and a file it cannot read
@@ -213,7 +214,7 @@ every finding of that plugin fails again until you have read the new text and re
 removed its entries.
 
 The `validate` check runs the same audit on the plugins in this repository that a pull request
-changes, including uncommitted files and plugins whose catalog entry changed
+changes, including uncommitted files and plugins whose catalog source is new or points at another folder
 (`--catalog . --base origin/main`). Guardrail evasion, a download run by a shell (piped, or
 through `bash -c "$(curl ...)"` and `<(curl ...)`) and an unauditable file fail the check; the
 other rules are warnings on the pull request, so fix or explain each one. When a blocking finding

@@ -126,6 +126,16 @@ class CheckAuditTests(unittest.TestCase):
             [f"tool@{OLD[:8]}: skills/tool/SKILL.md:1: unpinned-package-run: npx tool@latest"],
         )
 
+    def test_a_symlinked_source_root_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            checkout = Path(directory)
+            (checkout / "real" / "skills" / "tool").mkdir(parents=True)
+            (checkout / "real" / "skills" / "tool" / "SKILL.md").write_text("Fine.\n")
+            (checkout / "link").symlink_to("real")
+            plugin = ExternalPlugin("tool", "o/r", OLD, "link", ())
+            with self.assertRaisesRegex(GenerationError, "is a symlink"):
+                _validate_checkout(checkout, [plugin])
+
     def test_validate_fails_on_an_unreviewed_finding(self) -> None:
         plugins = [ExternalPlugin("tool", "o/r", OLD, None, ())]
         with (

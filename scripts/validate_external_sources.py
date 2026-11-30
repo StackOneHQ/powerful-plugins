@@ -81,6 +81,9 @@ def _validate_checkout(checkout: Path, plugins: list[ExternalPlugin]) -> dict[st
         source_root = checkout if plugin.source_path is None else checkout / plugin.source_path
         if not source_root.resolve().is_relative_to(checkout.resolve()):
             raise GenerationError(f"external source path escapes checkout: {plugin.source_path}")
+        if source_root.resolve() != checkout.resolve() / (plugin.source_path or ""):
+            # The audit walks from the source root, so a symlinked root is never seen as one.
+            raise GenerationError(f"external source path is a symlink: {plugin.source_path}")
         if not source_root.is_dir():
             raise GenerationError(
                 f"{plugin.name}: source path does not exist: {plugin.source_path}"
@@ -95,7 +98,9 @@ def _validate_checkout(checkout: Path, plugins: list[ExternalPlugin]) -> dict[st
             raise GenerationError(
                 f"{plugin.name}: direct source exposes no native Codex capability"
             )
-        findings[plugin.name] = audit_tree(source_root, entrypoints=plugin.entrypoints)
+        findings[plugin.name] = audit_tree(
+            source_root, entrypoints=plugin.entrypoints, codex_manifest=True
+        )
     return findings
 
 

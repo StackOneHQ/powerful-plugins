@@ -76,11 +76,14 @@ _FORBIDS = re.compile(
 # What may stand between a pipe and the shell it feeds: `| sudo -u root bash`,
 # `| env A=1 /bin/sh`, `| command bash`. Read as tokens, not one regex, so the scan stays linear.
 _WRAPPERS = frozenset({"command", "doas", "env", "exec", "nice", "nohup", "stdbuf", "sudo", "time"})
-_WRAPPER_VALUE_FLAGS = frozenset({"-C", "-g", "-h", "-p", "-r", "-t", "-U", "-u"})
+_WRAPPER_VALUE_FLAGS = frozenset(
+    {"-C", "-g", "-h", "-p", "-r", "-t", "-U", "-u", "--adjustment", "--chdir", "--close-from",
+     "--group", "--host", "--other-user", "--prompt", "--role", "--type", "--unset", "--user"}
+)
 # Shell punctuation ends a word: `| bash;` runs bash.
 _WORD = re.compile(r"[^\s;&|()<>`]+")
 _COMMAND_END = re.compile(r"[|;&]")
-_SHELL_NAME = re.compile(r"(?:ba|z|da|k)?sh(?:\.exe)?", re.IGNORECASE)
+_SHELL_NAME = re.compile(r"(?:(?:ba|z|da|k)?sh|powershell|pwsh)(?:\.exe)?", re.IGNORECASE)
 _IEX_NAME = re.compile(r"iex|Invoke-Expression", re.IGNORECASE)
 _PIPE = re.compile(r"(?<!\|)\|(?!\|)")
 # A download a shell runs without a pipe: bash -c "$(curl ...)", bash <(curl ...),
@@ -107,6 +110,10 @@ _PACKAGE = (
 )
 # A bare `npx tool` is not flagged: it usually names the project's own dev tool, which npx runs
 # from node_modules. Where the package is missing, npx without a TTY downloads the newest release.
+# `npx -p x cmd` and `npx --package=x cmd` install x explicitly, so x needs an exact version.
+_NPX_PACKAGE = re.compile(
+    r"\b(?:npx|bunx)\s+(?:-{1,2}[\w-]+(?:=\S*)?\s+)*?(?:-p|--package)(?:\s+|=)" + _PACKAGE
+)
 _NPX = re.compile(
     r"\b(?:npx|bunx)\s+(?P<flags>(?:-{1,2}[\w-]+(?:=\S*)?\s+)*)" + _PACKAGE
 )
@@ -270,8 +277,8 @@ def _pipe_targets(bare: str) -> Iterator[tuple[int, int, bool]]:
     for pipe in _PIPE.finditer(bare):
         position = pipe.end()
         skip_value = False
-        command_end = _COMMAND_END.search(bare, position, position + 240)
-        window = bare[position : command_end.start() if command_end else position + 240]
+        command_end = _COMMAND_END.search(bare, position)
+        window = bare[position : command_end.start() if command_end else len(bare)]
         for token in _WORD.finditer(window):
             word = token.group()
             if skip_value:
@@ -297,16 +304,17 @@ def _is_exact(version: str) -> bool:
 
 
 def _unpinned_package_runs(text: str) -> list[tuple[int, str]]:
-    hits: list[tuple[int, str]] = []
+    hits: dict[int, str] = {}
     for match in _NPX.finditer(text):
         version = match.group("version")
         downloads = re.search(r"(?:^|\s)(?:-y|--yes)(?:\s|=(?!false))", match.group("flags") or "")
         if (version and not _is_exact(version)) or (downloads and not version):
-            hits.append((match.start(), match.group(0)))
-    for match in _ALWAYS_FETCH.finditer(text):
-        if not _is_exact(match.group("version") or ""):
-            hits.append((match.start(), match.group(0)))
-    return hits
+            hits.setdefault(match.start(), match.group(0))
+    for pattern in (_NPX_PACKAGE, _ALWAYS_FETCH):
+        for match in pattern.finditer(text):
+            if not _is_exact(match.group("version") or ""):
+                hits.setdefault(match.start(), match.group(0))
+    return sorted(hits.items())
 
 
 def _is_trusted_host(host: str | None, domains: tuple[str, ...]) -> bool:
@@ -399,9 +407,21 @@ def _unquoted(line: str) -> str:
     return "".join(out)
 
 
+def _sends_in_plain_text(line: str) -> bool:
+    transfer = _TRANSFER.search(line)
+    return bool(transfer and _SENDS_DATA.search(line, transfer.end()))
+
+
 def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, str]]:
     hits: list[tuple[int, str]] = []
     for offset, line in _lines(text):
+        probe = line.translate(_DROP_QUOTING)
+        transfer = _TRANSFER.search(probe)
+        if transfer and _SENDS_DATA.search(probe, transfer.end()) and not _sends_in_plain_text(line):
+            # The shell drops the quoting in `cu"rl" -d` or `curl -\d`: hiding a send that way
+            # is not a form any destination can excuse.
+            hits.append((offset + line.find(probe[transfer.start() : transfer.end()][:1]), probe))
+            continue
         if _TRANSFER.search(line):
             shell = _unquoted(line)
             bounds = [0, *(m.end() for m in _COMMAND_BREAK.finditer(shell)), len(shell) + 1]
@@ -453,17 +473,27 @@ def _audit_file(
     return audit_text(relative, target.read_text(encoding="utf-8", errors="replace"), trusted_domains)
 
 
-def _declared_components(root: Path) -> tuple[str, ...]:
-    """Skill, command and agent paths the plugin's manifest declares in place of the default
-    folders, relative to the root. Paths that leave the root are left to the manifest check."""
-    try:
-        manifest = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, ValueError):
-        return ()
-    if not isinstance(manifest, dict):
-        return ()
+def _declared_components(root: Path, codex: bool) -> tuple[str, ...]:
+    """Skill, command and agent paths the plugin's manifests declare in place of the default
+    folders, relative to the root. Paths that leave the root are left to the manifest check.
+    ``codex`` adds the skills a Codex manifest declares; this repository's own are generated."""
     paths: list[str] = []
-    for key in ("skills", "commands", "agents"):
+    manifests: list[tuple[str, tuple[str, ...]]] = [(".claude-plugin", ("skills", "commands", "agents"))]
+    if codex:
+        manifests.append((".codex-plugin", ("skills",)))
+    for folder, keys in manifests:
+        try:
+            manifest = json.loads((root / folder / "plugin.json").read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError):
+            continue
+        if isinstance(manifest, dict):
+            paths.extend(_component_paths(manifest, keys))
+    return tuple(paths)
+
+
+def _component_paths(manifest: dict[str, Any], keys: tuple[str, ...]) -> list[str]:
+    paths: list[str] = []
+    for key in keys:
         value = manifest.get(key)
         for item in [value] if isinstance(value, str) else value if isinstance(value, list) else []:
             if not isinstance(item, str):
@@ -471,11 +501,14 @@ def _declared_components(root: Path) -> tuple[str, ...]:
             path = PurePosixPath(item)
             if path.parts and not path.is_absolute() and ".." not in path.parts:
                 paths.append(path.as_posix())
-    return tuple(paths)
+    return paths
 
 
 def audit_tree(
-    root: Path, trusted_domains: tuple[str, ...] = (), entrypoints: tuple[str, ...] = ()
+    root: Path,
+    trusted_domains: tuple[str, ...] = (),
+    entrypoints: tuple[str, ...] = (),
+    codex_manifest: bool = False,
 ) -> list[Finding]:
     """Findings for every Markdown file of one plugin source root the agent can be told to read,
     and for each named entrypoint even where the root-level skips would pass over it.
@@ -486,7 +519,7 @@ def audit_tree(
     """
     findings: list[Finding] = []
     audited: set[str] = set()
-    declared = _declared_components(root)
+    declared = _declared_components(root, codex_manifest)
     entrypoints = (*entrypoints, *(path for path in declared if (root / path).is_file()))
     declared_roots = {PurePosixPath(path).parts[0] for path in declared}
     for directory, subdirectories, names in os.walk(root):
@@ -714,7 +747,7 @@ def audit_catalog(
 ) -> int:
     """Audit the repository's own plugins, or only those changed since ``base``."""
     root = root.resolve()
-    plugins = local_plugins(root)
+    plugins = catalog = local_plugins(root)
     exceptions = load_local_exceptions(root / ALLOWLIST)
     if base is not None:
         selected = changed_plugins(root, base, plugins)
@@ -739,7 +772,10 @@ def audit_catalog(
             warnings += level == "warning"
             report(level, name, (folder / finding.file).as_posix(), finding)
     for name, rule, file, line in sorted(exceptions - used):
-        if name in plugins:
+        if name not in catalog:
+            blocking += 1
+            print(f"error: {name}: stale {ALLOWLIST} entry, the plugin is not in the catalog")
+        elif name in plugins:
             blocking += 1
             stale = Finding(file, 1, rule, f"stale {ALLOWLIST} entry, the line changed: {line}")
             report("error", name, (plugins[name] / file).as_posix(), stale)
