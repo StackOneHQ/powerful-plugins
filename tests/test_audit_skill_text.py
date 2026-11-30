@@ -525,14 +525,14 @@ class CatalogTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "is not a folder in the repository"):
                 local_plugins(root)
 
-    def test_a_reviewed_local_finding_is_accepted_only_for_its_exact_excerpt(self) -> None:
+    def test_a_reviewed_local_finding_is_accepted_only_for_its_exact_line(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = self._repo(directory)
             entry = {
                 "plugin": "warns",
                 "rule": "unpinned-package-run",
                 "file": "skills/warns/SKILL.md",
-                "excerpt": "npx tool@latest",
+                "line": "Run `npx tool@latest`.",
                 "rationale": "Reviewed.",
             }
             allowlist = root / ".external-skill-audit-allowlist.json"
@@ -542,7 +542,7 @@ class CatalogTests(unittest.TestCase):
             self.assertIn("Audited 2 local plugins: 0 failing, 0 warnings, 1 accepted.", out)
 
             skill = root / "plugins" / "warns" / "skills" / "warns" / "SKILL.md"
-            skill.write_text("Run `npx tool@next`.\n")
+            skill.write_text("Run `npx tool@latest` twice.\n")
             code, out = self._run(root)
         self.assertEqual(code, 1)
         self.assertIn("warning: warns: plugins/warns/skills/warns/SKILL.md:1:", out)

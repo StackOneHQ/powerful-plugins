@@ -588,8 +588,8 @@ def changed_plugins(root: Path, base: str, plugins: dict[str, PurePosixPath]) ->
 
 
 def load_local_exceptions(path: Path) -> set[tuple[str, str, str, str]]:
-    """Reviewed findings in this repository's own plugins, each bound to its exact excerpt, so
-    any edit to the accepted line needs a new review."""
+    """Reviewed findings in this repository's own plugins, each bound to the whole source line
+    it was found on (whitespace-trimmed), so any edit to that line needs a new review."""
     if not path.is_file():
         return set()
     try:
@@ -601,11 +601,11 @@ def load_local_exceptions(path: Path) -> set[tuple[str, str, str, str]]:
         raise AllowlistError(f"{path}: reviewed_local must be a list")
     result: set[tuple[str, str, str, str]] = set()
     for index, entry in enumerate(entries):
-        keys = ("plugin", "rule", "file", "excerpt", "rationale")
+        keys = ("plugin", "rule", "file", "line", "rationale")
         values = [entry.get(key) if isinstance(entry, dict) else None for key in keys]
         if not all(isinstance(value, str) and value.strip() for value in values):
             raise AllowlistError(
-                f"{path}: reviewed_local[{index}] needs non-empty plugin, rule, file, excerpt "
+                f"{path}: reviewed_local[{index}] needs non-empty plugin, rule, file, line "
                 "and rationale"
             )
         if values[1] not in RULES:
@@ -625,6 +625,15 @@ def _annotate(level: str, path: str, finding: Finding) -> str:
         f"::{level} file={_escape(path, True)},line={finding.line},"
         f"title=skill text audit::{message}"
     )
+
+
+def _source_line(plugin: Path, finding: Finding) -> str:
+    """The trimmed line a finding starts on, or "" when the file cannot be read."""
+    try:
+        lines = (plugin / finding.file).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return ""
+    return lines[finding.line - 1].strip() if 0 < finding.line <= len(lines) else ""
 
 
 def audit_catalog(
@@ -648,7 +657,7 @@ def audit_catalog(
 
     for name, folder in sorted(plugins.items()):
         for finding in audit_tree(root / folder, trusted_domains):
-            key = (name, finding.rule, finding.file, finding.excerpt)
+            key = (name, finding.rule, finding.file, _source_line(root / folder, finding))
             if key in exceptions:
                 used.add(key)
                 continue
@@ -656,10 +665,10 @@ def audit_catalog(
             blocking += level == "error"
             warnings += level == "warning"
             report(level, name, (folder / finding.file).as_posix(), finding)
-    for name, rule, file, excerpt in sorted(exceptions - used):
+    for name, rule, file, line in sorted(exceptions - used):
         if name in plugins:
             blocking += 1
-            stale = Finding(file, 1, rule, f"stale {ALLOWLIST} entry, the text changed: {excerpt}")
+            stale = Finding(file, 1, rule, f"stale {ALLOWLIST} entry, the line changed: {line}")
             report("error", name, (plugins[name] / file).as_posix(), stale)
     accepted = f", {len(used)} accepted" if used else ""
     print(f"Audited {len(plugins)} local plugins: {blocking} failing, {warnings} warnings{accepted}.")
