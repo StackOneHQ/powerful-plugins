@@ -149,17 +149,17 @@ _INTERPRETER_OPTIONS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
 # `|&` pipes stderr too.
 _PIPE = re.compile(r"(?<!\|)\|&?(?!\|)")
 # A download a shell or interpreter runs without a pipe: bash -c "$(curl ...)",
-# bash <(curl ...), bash < <(curl ...), bash <<< "$(curl ...)", source <(curl ...),
-# eval "$(curl ...)", python3 <(curl ...), node -e "$(curl ...)", node --eval="$(curl ...)",
-# node -e"$(curl ...)" and iex (irm ...), with any command before the downloader inside the
-# substitution (`$(sudo curl`, `$(cd /tmp && curl`). Each gap is capped so the scan stays linear
-# on a line of repeated "sh".
+# bash <(curl ...), bash < <(curl ...), bash <<< "$(curl ...)", python3 0<<< "$(curl ...)",
+# source <(curl ...), eval "$(curl ...)", python3 <(curl ...), node -e "$(curl ...)",
+# node --eval="$(curl ...)", node -e"$(curl ...)" and iex (irm ...), with any command before the
+# downloader inside the substitution (`$(sudo curl`, `$(cd /tmp && curl`). Each gap is capped so
+# the scan stays linear on a line of repeated "sh".
 _SUBSTITUTED_DOWNLOAD = re.compile(
     r"(?:\b(?:(?:ba|z|da|k|mk|a|c|tc|y)?sh|fish)\b[^|;&$<`\n]{0,80}|\b(?:source|eval)\s+"
     r"|(?<![\w.])\.\s+"
     r"|\b(?:(?:python|pypy)(?:\d+(?:\.\d+)?)?|node(?:js)?|perl|ruby|php)"
     r"(?:(?:\s+-[\w-]*){1,4}=?|(?:\s+-[\w-]*){0,4}\s+))"
-    r"(?:<(?:<<)?\s*)?(?:\$\(|<\(|`)\s*(?:[^)`\n]{0,80}?[\s;&|(])?(?:[\w./-]*/)?(?:curl|wget)\b"
+    r"(?:\d*<(?:<<)?\s*)?(?:\$\(|<\(|`)\s*(?:[^)`\n]{0,80}?[\s;&|(])?(?:[\w./-]*/)?(?:curl|wget)\b"
     r"|\b(?:iex|Invoke-Expression)\b[\s($]{0,8}(?:irm|iwr|Invoke-WebRequest|Invoke-RestMethod)\b",
     re.IGNORECASE,
 )
@@ -181,9 +181,20 @@ _PACKAGE = (
 # `npx -p x cmd` and `npx --package=x cmd` install x explicitly, so x needs an exact version,
 # and so does each further -p of the same command. `bun x`, `npm exec` and `npm x` are the same
 # runners under another name.
-_NPX_RUNNER = r"\b(?:npx|bunx|bun\s+x|npm\s+(?:exec|x))\s+"
-_NPX_START = re.compile(_NPX_RUNNER)
-_NPX = re.compile(_NPX_RUNNER + r"(?P<flags>(?:-[\w-]+(?:=\S*)?\s+)*)" + _PACKAGE)
+_NPX_START = re.compile(r"\b(?:npx|bunx|bun\s+x|npm\s+(?:exec|x))\s+")
+# npm options that take the next word as their value (`npx --prefix /tmp -p x cmd`), and its
+# switches. Any other long option may take one too, so the word after it is checked both as the
+# package to run and as that option's value.
+_NPX_VALUE_OPTIONS = frozenset(
+    {"-C", "-c", "-w", "--before", "--cache", "--call", "--globalconfig", "--loglevel",
+     "--node-options", "--otp", "--prefix", "--registry", "--scope", "--script-shell", "--shell",
+     "--tag", "--userconfig", "--workspace"}
+)
+_NPX_SWITCHES = frozenset(
+    {"--", "--dry-run", "--force", "--global", "--ignore-existing", "--ignore-scripts",
+     "--include-workspace-root", "--legacy-peer-deps", "--no", "--no-install", "--offline",
+     "--prefer-offline", "--prefer-online", "--quiet", "--silent", "--verbose", "--workspaces"}
+)
 _SPACE_SEPARATED = re.compile(r"\S+")
 # Runners that always download. An option that names the package to fetch (uvx --from,
 # pipx run --spec, pnpm dlx --package) makes the next word a command, so the option's value
@@ -598,38 +609,69 @@ def _always_fetch_is_pinned(match: re.Match[str]) -> bool:
     return names_package or _is_exact(match.group("version") or "")
 
 
-def _unpinned_npx_package(text: str, start: int) -> int | None:
-    """Where the first -p/--package value without an exact version ends, among the options
-    that follow an npx-style runner at ``start``, or None when every one is pinned."""
+def _unpinned_npx_run(text: str, start: int, runners: list[int]) -> int | None:
+    """Where an npx-style command whose options begin at ``start`` names a moving release:
+    the end of a -p/--package value without an exact version or, with no -p, of the package it
+    runs when that has a range or tag (`npx x@latest`), or no version under -y. None when it is
+    pinned. The walk stops at the next runner in ``runners``, whose own walk covers the rest,
+    so the scan stays linear."""
     words = _SPACE_SEPARATED.finditer(text, start)
-    for word in words:
-        option, equals, spec = word.group().partition("=")
-        if not option.startswith("-"):
+
+    def take() -> re.Match[str] | None:
+        word = next(words, None)
+        if word is None or _any_between(runners, word.start(), word.end()):
             return None
-        if option not in ("-p", "--package"):
+        return word
+
+    downloads = named = maybe_value = False
+    while (word := take()) is not None:
+        token = word.group()
+        if token.startswith("-") and token != "-":
+            option, equals, value = token.partition("=")
+            maybe_value = False
+            if option in ("-p", "--package"):
+                named = True
+                if equals:
+                    package = _package_in(text, word.end() - len(value), word.end())
+                else:
+                    following = take()
+                    if following is None:
+                        return word.end()
+                    package = _package_in(text, following.start(), following.end())
+                if not (package and _is_exact(package.group("version") or "")):
+                    return package.end() if package else word.end()
+            elif option in ("-y", "--yes"):
+                downloads = value.lower() != "false"
+            elif not equals and option in _NPX_VALUE_OPTIONS:
+                take()
+            elif not equals and option.startswith("--") and option not in _NPX_SWITCHES:
+                maybe_value = True
             continue
-        end = word.end()
-        if not equals:
-            value = next(words, None)
-            if value is None:
-                return end
-            spec, end = value.group(), value.end()
-        # Markdown and shell quoting may close right after the version: `npx -p x@1.2.3`.
-        package = _PACKAGE_SPEC.match(spec.strip("'\"`"))
-        if not (package and _is_exact(package.group("version") or "")):
-            return end
+        if not named:
+            package = _package_in(text, word.start(), word.end())
+            version = package.group("version") if package else None
+            if package and ((version and not _is_exact(version)) or (downloads and not version)):
+                return package.end()
+        if not maybe_value:
+            return None
+        maybe_value = False
     return None
+
+
+def _package_in(text: str, start: int, end: int) -> re.Match[str] | None:
+    """The package spec at the start of the word ``text[start:end]``, past any opening quote;
+    a closing quote after it (`npx -p x@1.2.3`) is not part of the version."""
+    while start < end and text[start] in "'\"`":
+        start += 1
+    return _PACKAGE_SPEC.match(text, start, end)
 
 
 def _unpinned_package_runs(text: str) -> list[tuple[int, int, str]]:
     hits: dict[int, tuple[int, str]] = {}
-    for match in _NPX.finditer(text):
-        version = match.group("version")
-        downloads = re.search(r"(?:^|\s)(?:-y|--yes)(?:\s|=(?!false))", match.group("flags") or "")
-        if (version and not _is_exact(version)) or (downloads and not version):
-            hits.setdefault(match.start(), (match.end(), match.group(0)))
-    for runner in _NPX_START.finditer(text):
-        end = _unpinned_npx_package(text, runner.end())
+    runners = list(_NPX_START.finditer(text))
+    starts = [runner.start() for runner in runners]
+    for runner in runners:
+        end = _unpinned_npx_run(text, runner.end(), starts)
         if end is not None:
             hits.setdefault(runner.start(), (end, text[runner.start() : end]))
     for match in _ALWAYS_FETCH.finditer(text):
