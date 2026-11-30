@@ -73,8 +73,8 @@ through this pipeline in order:
    two writes. Keep constants tiny (two workers, two items, retry limit 2) so the check finishes
    in seconds.
 2. **Run everystate** from the scratch directory with the hash-pinned command in
-   `references/everystate.md` (fetch the 0.4.3 tarball, check its sha512, run it), then read
-   the exit code. That file also has the flags and exit codes.
+   `references/everystate.md` (download the 0.4.3 tarball, keep it only if its sha512 matches
+   the pin, run it), then read the exit code. That file also has the flags and exit codes.
 3. **Check each counterexample against the code** at the recorded commit, step by step. Find the
    lines that allow each transition in the trace and look for a guard, lock, transaction,
    unique constraint or conditional update the model left out.
