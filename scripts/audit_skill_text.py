@@ -247,11 +247,13 @@ _PROXY_ENVIRONMENT = re.compile(
 )
 # Any value the shell fills in can carry local data out in the request, in a header, a
 # credential or the URL: `-H 'Bearer '"$TOKEN"`, `--url="https://x/$(cat f)"`, `x/?k=$KEY`.
-# Single-quoted text stays literal. A backtick pair counts only right after a URL or option
-# character: elsewhere in Markdown it is usually inline code (`curl x`. See `ref.md`), and a
-# `$` before a digit is usually a price.
-_SHELL_EXPANSION = re.compile(r"\$[({A-Za-z_]|(?<=[/=?&:])`[^`\n]+`")
-_SINGLE_QUOTED = re.compile(r"'[^'\n]*'")
+# Single-quoted text stays literal; a `$` before a digit is usually a price. An unquoted
+# backtick pair counts only right after a URL or option character: elsewhere in Markdown it
+# is inline code, and the backtick that closes the code around `curl x` ends the command.
+_ARGUMENT_TOKEN = re.compile(
+    r"'[^'\n]*'|\"(?:\\.|[^\"\\\n])*\"|`[^`\n]*`?|\\.|\$[({A-Za-z_]|[^'\"`\\$]+|.", re.DOTALL
+)
+_DOUBLE_QUOTED_EXPANSION = re.compile(r"(?<!\\)(?:\$[({A-Za-z_]|`[^`]+`)")
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
 
 
@@ -519,18 +521,19 @@ def _substitution_end(text: str, at: int) -> int:
 def _join_substitution_lines(text: str) -> str:
     """``text`` with each newline inside an unclosed ``$(`` or ``<(`` or an open double quote
     made a space, offsets unchanged, so ``bash -c "$(`` followed by ``curl ...`` on the next
-    line, or ``bash -c "`` followed by ``$(curl ...``, reads as one command. A single quote
-    does not carry from one top-level line to the next (prose apostrophes), and a code fence
-    ends whatever is open."""
+    line, or ``bash -c "`` followed by ``$(curl ...``, reads as one command. Outside a
+    substitution only a double quote opened inside a fenced code block carries to the next
+    line (prose has apostrophes and quotations), and a code fence ends whatever is open."""
     parts: list[str] = []
     quote = ""
     stack: list[str] = []
     offset = 0
+    fenced = False
     for _, line in _lines(text):
         if _FENCE.match(line):
-            quote, stack = "", []
+            quote, stack, fenced = "", [], not fenced
         else:
-            if not stack and quote == "'":
+            if not stack and (quote == "'" or not fenced):
                 quote = ""
             _, quote = _scan_shell(text, offset, offset + len(line), quote, stack)
         parts.extend((line, " " if stack or quote == '"' else "\n"))
@@ -862,16 +865,34 @@ def _hidden_send(command: str) -> bool:
     `curl -\\d`): hiding a send that way is not a form any destination can excuse."""
     probe = command.translate(_DROP_QUOTING)
     transfer = _TRANSFER.search(probe)
-    # Flags only: with the quotes gone, a single-quoted `$x` would look like an expansion.
-    return bool(
-        transfer and _SENDS_DATA[transfer.group("tool").lower()].search(probe, transfer.end())
-    )
+    if not transfer:
+        return False
+    if _SENDS_DATA[transfer.group("tool").lower()].search(probe, transfer.end()):
+        return True
+    # Expansions are read on the quoted text, where a single-quoted `$x` stays literal; only
+    # when the tool name itself was disguised, which no plain command does.
+    return not _TRANSFER.search(command) and _expands(command)
+
+
+def _expands(arguments: str) -> bool:
+    """Whether the shell fills in a value among ``arguments`` (see ``_ARGUMENT_TOKEN``)."""
+    for token in _ARGUMENT_TOKEN.finditer(arguments):
+        word = token.group()
+        if word[0] == '"':
+            if _DOUBLE_QUOTED_EXPANSION.search(word):
+                return True
+        elif word[0] == "`":
+            start = token.start()
+            return len(word) > 2 and word[-1] == "`" and start > 0 and arguments[start - 1] in "/=?&:"
+        elif word[0] == "$" and len(word) == 2:
+            return True
+    return False
 
 
 def _sends(command: str, transfer: re.Match[str]) -> bool:
     return bool(
         _SENDS_DATA[transfer.group("tool").lower()].search(command, transfer.end())
-        or _SHELL_EXPANSION.search(_SINGLE_QUOTED.sub("''", command[transfer.end() :]))
+        or _expands(command[transfer.end() :])
     )
 
 
