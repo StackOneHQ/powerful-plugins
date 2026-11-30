@@ -16,6 +16,7 @@ import subprocess
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import lru_cache
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -94,6 +95,8 @@ _SUBSTITUTED_DOWNLOAD = re.compile(
 # The shell drops these before it runs a command, so `| "bash"` and `| ba\sh` run bash.
 _SHELL_QUOTING = frozenset("\\'\"")
 _DROP_QUOTING = str.maketrans("", "", "\\'\"")
+# A line can only feed a download to a shell through a pipe, a substitution or iex.
+_RUNS_SOMETHING = re.compile(r"[|`]|[$<]\(|\biex\b|Invoke-Expression", re.IGNORECASE)
 _CHAIN_BREAK = re.compile(r"&&|\|\||;")
 _SHELL_DOWNLOADER = re.compile(r"\b(?:curl|wget)\b", re.IGNORECASE)
 _PS_DOWNLOADER = re.compile(
@@ -233,6 +236,8 @@ def _pipes_to_shell(text: str) -> list[tuple[int, str]]:
     hits: list[tuple[int, str]] = []
     for offset, line in _lines(text):
         probe = line.translate(_DROP_QUOTING)
+        if not _RUNS_SOMETHING.search(probe):
+            continue
         if _SHELL_DOWNLOADER.search(probe) or _PS_DOWNLOADER.search(probe):
             # Match on the line with quoting removed; ``kept`` maps back to the original.
             kept = [index for index, char in enumerate(line) if char not in _SHELL_QUOTING]
@@ -242,14 +247,16 @@ def _pipes_to_shell(text: str) -> list[tuple[int, str]]:
             ]
             shells = [m.start() for m in _SHELL_DOWNLOADER.finditer(bare)]
             powershell = [m.start() for m in _PS_DOWNLOADER.finditer(bare)]
+            reported: set[int] = set()
             for pipe, end, iex in _pipe_targets(bare):
                 starts = powershell if iex else shells
                 before = bisect_left(starts, pipe)
-                if not before:
+                if not before or starts[before - 1] in reported:
                     continue
                 start = starts[before - 1]
                 chain = bisect_right(breaks, pipe)
                 if start >= (breaks[chain - 1] if chain else 0):
+                    reported.add(start)
                     snippet = bare[start : min(end, start + _EXCERPT)]
                     hits.append((offset + kept[start], snippet))
             for match in _SUBSTITUTED_DOWNLOAD.finditer(bare):
@@ -322,6 +329,7 @@ def _is_trusted_destination(argument: str, domains: tuple[str, ...]) -> bool:
         return False
 
 
+@lru_cache(maxsize=4096)
 def _sends_only_to_trusted(arguments: str, tool: str, domains: tuple[str, ...]) -> bool:
     """Whether every destination of one curl or wget command is a trusted host.
 
