@@ -16,10 +16,10 @@ and output below were checked against 0.4.3. The only network access is `npx` fe
 package from the npm registry; ask the user before the first fetch in a session.
 
 npm checks the downloaded tarball against the registry's integrity hash. For 0.4.3 that hash is
-`sha512-zG2jpVd194+ZAItfGB7wwMhJmUwHD32QBIZpa1rTS/hBhr1L+Do/69l+g4lu0VyPQ9rz6t4lSMF3G7tt+4SK8g==`;
+`sha512-zG2jpVd194+ZAItfGB7wwMhJmUwHD32QBIZpa1rTS/hBhr1L+Do/69l+g4lu0VyPQ9rz6t4lSMF3G7tt+4SK8g==`.
 A user who wants to compare it can run `npm view everystate@0.4.3 dist.integrity` themselves;
-the agent does not make that extra registry request. `everystate --version` prints the
-installed version.
+the agent does not make that extra registry request. Do not check for an installed copy with
+`everystate --version` before the user's yes: it runs whatever binary is first on `PATH`.
 
 ## Flags
 
