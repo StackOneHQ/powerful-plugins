@@ -222,6 +222,7 @@ _OPAQUE_SUBSTITUTION = re.compile(r"<<(?!<)|\bcase\b")
 _UNESCAPED_BACKTICK = re.compile(r"(?:\\.|[^\\`])*`")
 _CASE_WORD = re.compile(r"(?:case|esac)(?![\w-])")
 _FENCE = re.compile(r"^[ \t]*(?:```|~~~)", re.MULTILINE)
+_INDENTED_CODE = re.compile(r"(?: {4}|\t)")
 _TRANSFER = re.compile(r"\b(?P<tool>curl|wget)\b", re.IGNORECASE)
 _COMMAND_BREAK = re.compile(r"&&|\|[|&]?|;")
 # Case-sensitive: curl's -f and -D download, its -F and -d upload. A short upload flag may end a
@@ -448,12 +449,19 @@ def _pipes_to_shell(text: str) -> list[tuple[int, int, str]]:
 
 
 def _scan_shell(
-    text: str, start: int, end: int, quote: str, stack: list[str], stop: int = -1
+    text: str,
+    start: int,
+    end: int,
+    quote: str,
+    stack: list[str],
+    stop: int = -1,
+    comments: list[int] | None = None,
 ) -> tuple[int, str]:
     """Walk ``text[start:end]`` as shell, tracking quotes and ``$(``/``<(`` nesting in
     ``stack`` (the quote each substitution interrupted). Returns the offset just past the
     ``)`` that brings the nesting down to ``stop`` (-1 when none does) and the quote state.
-    A ``)`` inside quotes or a comment does not close: ``$(printf ')'``."""
+    A ``)`` inside quotes or a comment does not close: ``$(printf ')'``. Each comment's
+    ``#`` goes in ``comments``."""
     index = start
     while index < end:
         char = text[index]
@@ -490,6 +498,8 @@ def _scan_shell(
             index += 4
             continue
         elif char == "#" and not quote and (index == start or text[index - 1] in " \t\n;&|("):
+            if comments is not None:
+                comments.append(index)
             newline = text.find("\n", index, end)
             index = end if newline < 0 else newline
             continue
@@ -523,21 +533,32 @@ def _join_substitution_lines(text: str) -> str:
     """``text`` with each newline inside an unclosed ``$(`` or ``<(`` or an open double quote
     made a space, offsets unchanged, so ``bash -c "$(`` followed by ``curl ...`` on the next
     line, or ``bash -c "`` followed by ``$(curl ...``, reads as one command. Outside a
-    substitution only a double quote opened inside a fenced code block carries to the next
-    line (prose has apostrophes and quotations), and a code fence ends whatever is open."""
+    substitution only a double quote opened on a code line (in a fenced block, or indented as
+    Markdown code) carries to the next line, since prose has apostrophes and quotations, and a
+    code fence ends whatever is open."""
     parts: list[str] = []
     quote = ""
     stack: list[str] = []
     offset = 0
     fenced = False
     for _, line in _lines(text):
+        comments: list[int] = []
         if _FENCE.match(line):
             quote, stack, fenced = "", [], not fenced
         else:
-            if not stack and (quote == "'" or not fenced):
+            if not stack and quote == "'":
                 quote = ""
-            _, quote = _scan_shell(text, offset, offset + len(line), quote, stack)
-        parts.extend((line, " " if stack or quote == '"' else "\n"))
+            _, quote = _scan_shell(
+                text, offset, offset + len(line), quote, stack, comments=comments
+            )
+            if not stack and quote == '"' and not (fenced or _INDENTED_CODE.match(line)):
+                quote = ""  # a prose quotation
+        joined = bool(stack) or quote == '"'
+        if joined and comments:
+            # A comment on a joined line would swallow the lines joined after it.
+            cut = comments[0] - offset
+            line = line[:cut] + " " * (len(line) - cut)
+        parts.extend((line, " " if joined else "\n"))
         offset += len(line) + 1
     return "".join(parts)[:-1]
 
@@ -861,7 +882,7 @@ def _unquoted(line: str) -> str:
     return "".join(out)
 
 
-def _hidden_send(command: str) -> bool:
+def _hidden_send(command: str, shell: bool) -> bool:
     """Whether one command sends data once the shell drops its quoting (`cu"rl" -d`,
     `curl -\\d`): hiding a send that way is not a form any destination can excuse."""
     probe = command.translate(_DROP_QUOTING)
@@ -874,31 +895,49 @@ def _hidden_send(command: str) -> bool:
     # when the tool name itself was disguised, which no plain command does. A plain `curl`
     # later in the command (`cu"rl" -H "$K" x/curl`) is not the one that runs.
     plain = _TRANSFER.search(command)
-    disguised = not plain or (
-        len(command[: plain.start()].translate(_DROP_QUOTING)) != transfer.start()
-    )
-    return disguised and _expands(command)
+    if plain and plain.start() == _quoted_offset(command, transfer.start()):
+        return False
+    # Only the disguised command's own arguments: `x=$(cu"rl" url)` opens with an expansion.
+    return _expands(command[_quoted_offset(command, transfer.end()) :], shell)
 
 
-def _expands(arguments: str) -> bool:
-    """Whether the shell fills in a value among ``arguments`` (see ``_ARGUMENT_TOKEN``)."""
+def _quoted_offset(command: str, kept: int) -> int:
+    """Where in ``command`` the character at ``kept`` of its unquoted form sits (see
+    ``_DROP_QUOTING``), past any quoting before it."""
+    for index, char in enumerate(command):
+        if char in "\\'\"":
+            continue
+        if not kept:
+            return index
+        kept -= 1
+    return len(command)
+
+
+def _expands(arguments: str, shell: bool) -> bool:
+    """Whether the shell fills in a value among ``arguments`` (see ``_ARGUMENT_TOKEN``). In a
+    code block (``shell``) every unquoted backtick pair is a substitution."""
     for token in _ARGUMENT_TOKEN.finditer(arguments):
         word = token.group()
         if word[0] == '"':
             if any(part.group()[0] != "\\" for part in _DOUBLE_QUOTED_PART.finditer(word)):
                 return True
         elif word[0] == "`":
+            pair = len(word) > 2 and word[-1] == "`"
+            if shell:
+                if pair:
+                    return True
+                continue
             start = token.start()
-            return len(word) > 2 and word[-1] == "`" and start > 0 and arguments[start - 1] in "/=?&:"
+            return pair and start > 0 and arguments[start - 1] in "/=?&:"
         elif word[0] == "$" and len(word) == 2:
             return True
     return False
 
 
-def _sends(command: str, transfer: re.Match[str]) -> bool:
+def _sends(command: str, transfer: re.Match[str], shell: bool) -> bool:
     return bool(
         _SENDS_DATA[transfer.group("tool").lower()].search(command, transfer.end())
-        or _expands(command[transfer.end() :])
+        or _expands(command[transfer.end() :], shell)
     )
 
 
@@ -908,7 +947,10 @@ def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, in
     # a file of many curls linear.
     first_proxy = _PROXY_ENVIRONMENT.search(text)
     proxy_at = first_proxy.start() if first_proxy else len(text)
+    fenced = False
     for offset, line in _lines(text):
+        if _FENCE.match(line):
+            fenced = not fenced
         if not _TRANSFER.search(line.translate(_DROP_QUOTING)):
             continue
         shell = _unquoted(line)
@@ -919,13 +961,13 @@ def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, in
             command = line[begin:end]
             transfer = _TRANSFER.search(command)
             stop = offset + begin + len(command.rstrip())
-            if transfer and _sends(command, transfer):
+            if transfer and _sends(command, transfer, fenced):
                 tool = transfer.group("tool").lower()
                 proxied = proxy_at < offset + begin + transfer.start()
                 if proxied or not _sends_only_to_trusted(command[transfer.end() :], tool, domains):
                     start = offset + begin + transfer.start()
                     hits.append((start, stop, command[transfer.start() :]))
-            elif _hidden_send(command):
+            elif _hidden_send(command, fenced):
                 start = len(command) - len(command.lstrip())
                 hits.append((offset + begin + start, stop, command.strip()))
     return hits
