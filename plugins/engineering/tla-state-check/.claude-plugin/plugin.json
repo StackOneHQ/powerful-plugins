@@ -1,0 +1,21 @@
+{
+  "name": "tla-state-check",
+  "version": "1.0.0",
+  "description": "Find the state machines a codebase never drew, model each in TLA+ outside the repo, model check them with everystate, and check every counterexample against the code before calling it a bug.",
+  "author": {
+    "name": "StackOne",
+    "url": "https://github.com/StackOneHQ"
+  },
+  "homepage": "https://github.com/StackOneHQ/powerful-plugins",
+  "repository": "https://github.com/StackOneHQ/powerful-plugins",
+  "license": "MIT",
+  "keywords": [
+    "tla",
+    "tla-plus",
+    "model-checking",
+    "state-machine",
+    "concurrency",
+    "race-conditions",
+    "formal-methods"
+  ]
+}
