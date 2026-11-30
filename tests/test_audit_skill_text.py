@@ -689,15 +689,20 @@ class CatalogTests(unittest.TestCase):
         self.assertIn("error: gone: stale", out)
 
     def test_a_change_to_the_audit_or_its_exceptions_rechecks_every_plugin(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root, git = self._git_repo(directory)
-            allowlist = root / ".external-skill-audit-allowlist.json"
-            allowlist.write_text(json.dumps({"reviewed_local": []}))
-            subprocess.run([*git, "add", "."], check=True)
-            subprocess.run([*git, "commit", "--quiet", "-m", "allowlist"], check=True)
-            code, out = self._run(root, base="main~1")
-        self.assertEqual(code, 0)
-        self.assertIn("Audited 2 local plugins: 0 failing, 1 warnings.", out)
+        for control, text in (
+            (".external-skill-audit-allowlist.json", json.dumps({"reviewed_local": []})),
+            ("scripts/audit_skill_text.py", "# changed\n"),
+            ("scripts/audit_skill_text.pin", "a" * 40 + "\n"),
+        ):
+            with self.subTest(control=control), tempfile.TemporaryDirectory() as directory:
+                root, git = self._git_repo(directory)
+                (root / control).parent.mkdir(parents=True, exist_ok=True)
+                (root / control).write_text(text)
+                subprocess.run([*git, "add", "."], check=True)
+                subprocess.run([*git, "commit", "--quiet", "-m", "control"], check=True)
+                code, out = self._run(root, base="main~1")
+                self.assertEqual(code, 0)
+                self.assertIn("Audited 2 local plugins: 0 failing, 1 warnings.", out)
 
 
 class AllowlistTests(unittest.TestCase):
