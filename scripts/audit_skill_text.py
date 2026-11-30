@@ -75,7 +75,10 @@ _FORBIDS = re.compile(
 # What may stand between a pipe and the shell it feeds: `| sudo -u root bash`,
 # `| env A=1 /bin/sh`, `| command bash`. Read as tokens, not one regex, so the scan stays linear.
 _WRAPPERS = frozenset({"command", "doas", "env", "exec", "nice", "nohup", "stdbuf", "sudo", "time"})
-_WRAPPER_VALUE_FLAGS = frozenset({"-C", "-g", "-h", "-n", "-p", "-r", "-t", "-U", "-u"})
+_WRAPPER_VALUE_FLAGS = frozenset({"-C", "-g", "-h", "-p", "-r", "-t", "-U", "-u"})
+# Shell punctuation ends a word: `| bash;` runs bash.
+_WORD = re.compile(r"[^\s;&|()<>`]+")
+_COMMAND_END = re.compile(r"[|;&]")
 _SHELL_NAME = re.compile(r"(?:ba|z|da|k)?sh(?:\.exe)?", re.IGNORECASE)
 _IEX_NAME = re.compile(r"iex|Invoke-Expression", re.IGNORECASE)
 _PIPE = re.compile(r"(?<!\|)\|(?!\|)")
@@ -116,8 +119,8 @@ _COMMAND_BREAK = re.compile(r"&&|\|\|?|;")
 # cluster of other flags (-sSd, -gd) and take its value attached (-dkey=v).
 _SENDS_DATA = re.compile(
     r"(?:^|\s)(?:-[A-Za-z0-9]*[dFT]|-X\s*(?i:POST|PUT|PATCH)\b|"
-    r"--(?:request|method)[\s=]+(?i:POST|PUT|PATCH)\b|--json\b|"
-    r"--data[\w-]*|--form[\w-]*|--upload[\w-]*|--(?:post|body)-[\w-]+)"
+    r"--(?:request|meth(?:od?)?)[\s=]+(?i:POST|PUT|PATCH)\b|--jso?n?\b|"
+    r"--data[\w-]*|--form[\w-]*|--upl[\w-]*|--(?:post|body)-[\w-]+)"
 )
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
 
@@ -260,12 +263,14 @@ def _pipe_targets(bare: str) -> Iterator[tuple[int, int, bool]]:
     for pipe in _PIPE.finditer(bare):
         position = pipe.end()
         skip_value = False
-        for token in re.finditer(r"\S+", bare[position : position + 240]):
+        command_end = _COMMAND_END.search(bare, position, position + 240)
+        window = bare[position : command_end.start() if command_end else position + 240]
+        for token in _WORD.finditer(window):
             word = token.group()
             if skip_value:
                 skip_value = False
                 continue
-            if word.startswith("-") or re.fullmatch(r"\w+=\S*", word):
+            if word.startswith("-") or word.isdigit() or re.fullmatch(r"\w+=\S*", word):
                 skip_value = word in _WRAPPER_VALUE_FLAGS
                 continue
             name = word.rsplit("/", 1)[-1]

