@@ -64,6 +64,7 @@ In Claude Cowork, open **Customize**, then **Plugins**, select **Add marketplace
 | `reflect` | Engineering | Learns from the current session, or from your session history, git changes and review feedback, and proposes fixes to your skills and guidance. |
 | `review-loop` | Engineering | Gets a pull request through every AI code reviewer on it (Copilot, cubic, Greptile, CodeRabbit and others): triggers each one, verifies every comment, fixes or declines it, and repeats until they're all clean. |
 | `browser-automation` | Engineering | Picks the right browser tool for the job: the agent's own browser extension, agent-browser, Playwright or Chrome DevTools. |
+| `tla-state-check` | Engineering | Finds the state machines a codebase never drew, model checks each in TLA+ with everystate from a scratch directory, and reports only the counterexamples that hold against the code. |
 | `cc-print` | Productivity | Exports Claude Code and Codex conversations to terminal-styled PNG, SVG, PDF or HTML. |
 | `say-hooks` | Productivity | Tells you out loud when a turn finishes or the agent is waiting on you, with offline [stackvox](https://github.com/StackOneHQ/stackvox) voices or the macOS `say` fallback. |
 | `turn-vault` | Productivity | Files finished coding tasks, past sessions and worked tickets into a backlinked Obsidian vault, so Graph View shows how your work connects. |

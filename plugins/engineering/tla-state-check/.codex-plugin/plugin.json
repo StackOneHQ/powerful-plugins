@@ -1,0 +1,36 @@
+{
+  "name": "tla-state-check",
+  "version": "1.0.0",
+  "description": "Find the state machines a codebase never drew, model each in TLA+ outside the repo, model check them with everystate, and report only counterexamples confirmed against the code.",
+  "author": {
+    "name": "StackOne",
+    "url": "https://github.com/StackOneHQ"
+  },
+  "homepage": "https://github.com/StackOneHQ/powerful-plugins",
+  "repository": "https://github.com/StackOneHQ/powerful-plugins",
+  "interface": {
+    "displayName": "Tla State Check",
+    "shortDescription": "Find the state machines a codebase never drew, model each in TLA+ outside the repo, model check them with everystate,…",
+    "longDescription": "Find the state machines a codebase never drew, model each in TLA+ outside the repo, model check them with everystate, and report only counterexamples confirmed against the code.",
+    "developerName": "StackOne",
+    "category": "Engineering",
+    "capabilities": [
+      "Interactive"
+    ],
+    "websiteURL": "https://github.com/StackOneHQ/powerful-plugins",
+    "defaultPrompt": [
+      "Use Tla State Check to run this workflow."
+    ]
+  },
+  "license": "MIT",
+  "keywords": [
+    "tla",
+    "tla-plus",
+    "model-checking",
+    "state-machine",
+    "concurrency",
+    "race-conditions",
+    "formal-methods"
+  ],
+  "skills": "./.codex/skills/"
+}
