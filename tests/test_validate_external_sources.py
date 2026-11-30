@@ -156,7 +156,10 @@ class CheckAuditTests(unittest.TestCase):
                 validate(Path("."), jobs=1)
 
     def test_an_allowlist_field_cannot_start_a_workflow_command(self) -> None:
-        allowlist = {Exception_("gone", OLD, "pipe-to-shell", "SKILL.md\n::error::FORGED")}
+        allowlist = {
+            Exception_("gone", OLD, "pipe-to-shell", "SKILL.md\n::error::FORGED"),
+            Exception_("gone", OLD, "pipe-to-shell", "a\u2028::error::B"),
+        }
         with (
             patch("scripts.validate_external_sources._external_plugins", return_value=[]),
             patch("scripts.validate_external_sources.load_allowlist", return_value=allowlist),
@@ -165,6 +168,7 @@ class CheckAuditTests(unittest.TestCase):
                 validate(Path("."), jobs=1)
         message = str(raised.exception)
         self.assertIn("SKILL.md\\n::error::FORGED", message)
+        self.assertNotIn("\u2028", message)
         self.assertFalse(any(line.startswith("::") for line in message.splitlines()))
 
 

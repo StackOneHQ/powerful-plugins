@@ -226,24 +226,15 @@ _COMMAND_BREAK = re.compile(r"&&|\|[|&]?|;")
 # Case-sensitive: curl's -f and -D download, its -F and -d upload. A short upload flag may end a
 # cluster of other flags (-sSd, -gd) and take its value attached (-dkey=v). curl 8.3 accepts
 # each option with an --expand- prefix. wget's short flags never send (-d debugs, -T times out).
-# A header, cookie or credential whose value the shell fills in sends that value:
-# `-H "Authorization: Bearer $TOKEN"`, `--user=$USER:$PASS`. Single quotes keep `$` literal.
-_EXPANDED_VALUE = r"""(?:\s+|=)?(?:"[^"\n]*[$`]|[^\s"']*[$`])"""
 _SENDS_DATA = {
     "curl": re.compile(
         r"(?:^|\s)(?:-[A-Za-z0-9]*[dFT]|-X\s*(?i:POST|PUT|PATCH)\b|"
         r"--(?:expand-)?(?:request|meth(?:od?)?)[\s=]+(?i:POST|PUT|PATCH)\b|"
         r"--(?:expand-)?(?:jso?n?\b|data[\w-]*|form[\w-]*|upl[\w-]*|url-q[\w-]*)|"
-        r"--(?:post|body)-[\w-]+|"
-        r"(?:-[A-Za-z0-9]*[Hbu]|--(?:expand-)?(?:header|cookie|user|oauth2-bearer|proxy-user))"
-        + _EXPANDED_VALUE
-        + r")"
+        r"--(?:post|body)-[\w-]+)"
     ),
     "wget": re.compile(
-        r"(?:^|\s)(?:--meth(?:od?)?[\s=]+(?i:POST|PUT|PATCH)\b|--(?:post|body)-[\w-]+|"
-        r"--(?:header|user|password|http-user|http-password|proxy-user|proxy-password)"
-        + _EXPANDED_VALUE
-        + r")"
+        r"(?:^|\s)(?:--meth(?:od?)?[\s=]+(?i:POST|PUT|PATCH)\b|--(?:post|body)-[\w-]+)"
     ),
 }
 # An environment proxy or config location reroutes every request after it: `https_proxy=... curl`,
@@ -253,11 +244,13 @@ _PROXY_ENVIRONMENT = re.compile(
     r"(?<![\w?&./=-])(?:(?:https?|all|ftp|socks)_proxy|curl_home|wgetrc|xdg_config_home|home)=",
     re.IGNORECASE,
 )
-# A substitution inside the URL sends its output in the request: `curl "https://x/?k=$(cat f)"`.
-# A lone backtick after a URL closes inline code: `curl https://x.dev/i` is not one.
-_URL_SUBSTITUTION = re.compile(
-    r"""(?:^|\s)["']?[a-z]+://[^\s"']*(?:\$\(|`[^`\s]+`)""", re.IGNORECASE
-)
+# Any value the shell fills in can carry local data out in the request, in a header, a
+# credential or the URL: `-H 'Bearer '"$TOKEN"`, `--url="https://x/$(cat f)"`, `x/?k=$KEY`.
+# Single-quoted text stays literal. A backtick pair counts only right after a URL or option
+# character: elsewhere in Markdown it is usually inline code (`curl x`. See `ref.md`), and a
+# `$` before a digit is usually a price.
+_SHELL_EXPANSION = re.compile(r"\$[({A-Za-z_]|(?<=[/=?&:])`[^`\n]+`")
+_SINGLE_QUOTED = re.compile(r"'[^'\n]*'")
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
 
 
@@ -473,6 +466,8 @@ def _scan_shell(
             stack.append(quote)
             quote = ""
             index += 1
+        elif char == "(" and not quote and stack:
+            stack.append("")  # a subshell or arithmetic group inside the substitution
         elif char == ")" and not quote and stack:
             if stack[-1] == "case":
                 pass  # a case pattern, `a)`, not the end of the substitution
@@ -519,18 +514,23 @@ def _substitution_end(text: str, at: int) -> int:
 
 
 def _join_substitution_lines(text: str) -> str:
-    """``text`` with each newline inside an unclosed ``$(`` or ``<(`` made a space, offsets
-    unchanged, so ``bash -c "$(`` followed by ``curl ...`` on the next line reads as one
-    command. Quotes do not carry from one top-level line to the next (prose apostrophes)."""
+    """``text`` with each newline inside an unclosed ``$(`` or ``<(`` or an open double quote
+    made a space, offsets unchanged, so ``bash -c "$(`` followed by ``curl ...`` on the next
+    line, or ``bash -c "`` followed by ``$(curl ...``, reads as one command. A single quote
+    does not carry from one top-level line to the next (prose apostrophes), and a code fence
+    ends whatever is open."""
     parts: list[str] = []
     quote = ""
     stack: list[str] = []
     offset = 0
     for _, line in _lines(text):
-        if not stack:
-            quote = ""
-        _, quote = _scan_shell(text, offset, offset + len(line), quote, stack)
-        parts.extend((line, " " if stack else "\n"))
+        if _FENCE.match(line):
+            quote, stack = "", []
+        else:
+            if not stack and quote == "'":
+                quote = ""
+            _, quote = _scan_shell(text, offset, offset + len(line), quote, stack)
+        parts.extend((line, " " if stack or quote == '"' else "\n"))
         offset += len(line) + 1
     return "".join(parts)[:-1]
 
@@ -859,13 +859,16 @@ def _hidden_send(command: str) -> bool:
     `curl -\\d`): hiding a send that way is not a form any destination can excuse."""
     probe = command.translate(_DROP_QUOTING)
     transfer = _TRANSFER.search(probe)
-    return bool(transfer and _sends(probe, transfer))
+    # Flags only: with the quotes gone, a single-quoted `$x` would look like an expansion.
+    return bool(
+        transfer and _SENDS_DATA[transfer.group("tool").lower()].search(probe, transfer.end())
+    )
 
 
 def _sends(command: str, transfer: re.Match[str]) -> bool:
     return bool(
         _SENDS_DATA[transfer.group("tool").lower()].search(command, transfer.end())
-        or _URL_SUBSTITUTION.search(command, transfer.end())
+        or _SHELL_EXPANSION.search(_SINGLE_QUOTED.sub("''", command[transfer.end() :]))
     )
 
 
@@ -903,14 +906,13 @@ def audit_text(
 ) -> list[Finding]:
     """Findings for one instruction file's text. An upload to ``trusted_domains`` is allowed."""
     # A backslash-newline continues a shell command; spaces keep every offset in place.
-    logical = _join_substitution_lines(
-        _join_pipe_continuations(text.replace("\\\r\n", "   ").replace("\\\n", "  "))
-    )
+    logical = _join_pipe_continuations(text.replace("\\\r\n", "   ").replace("\\\n", "  "))
     line_starts = [offset for offset, _ in _lines(text)]
     findings: set[Finding] = set()
     checks: tuple[tuple[str, Callable[[str], list[tuple[int, int, str]]]], ...] = (
         ("guardrail-evasion", _guardrail_evasion),
-        ("pipe-to-shell", _pipes_to_shell),
+        # Only this rule reads a command split over lines as one; the others keep the lines.
+        ("pipe-to-shell", lambda body: _pipes_to_shell(_join_substitution_lines(body))),
         ("unpinned-package-run", _unpinned_package_runs),
         ("outbound-upload", lambda body: _outbound_uploads(body, trusted_domains)),
     )

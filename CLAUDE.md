@@ -210,8 +210,9 @@ that tells the agent to get a command past a safety classifier or permission pro
 piped into a shell or into an interpreter that runs its input
 (`| python3`, `| node - arg`, `| source /dev/stdin`), a package run that downloads whatever
 version is newest (`npx x@latest`, `npx -y x`, `pnpm dlx x`, `uvx --from x cmd`), a `curl` that
-sends data to a remote host (a body or upload, a header or credential the shell fills in, a
-substitution in the URL, or anything after a proxy or `CURL_HOME` set earlier in the file), and a file it cannot
+sends data to a remote host (a body or upload, any value the shell fills in such as `$TOKEN` or
+`$(cat f)` in a header or the URL, or anything after a proxy or `CURL_HOME` set earlier in the
+file), and a file it cannot
 read (too large, not UTF-8 text, a manifest that is not valid JSON, a symlinked folder, or a
 link out of the plugin). Read the flagged passage, then
 either accept it in `.external-skill-audit-allowlist.json` (plugin, pinned `sha`, rule, file
@@ -227,9 +228,10 @@ other rules are warnings on the pull request, so fix or explain each one. When a
 in a plugin here is the point of that plugin, accept it under `reviewed_local` in
 `.external-skill-audit-allowlist.json` (plugin, rule, file, the whole trimmed source
 line and a rationale; a finding that spans several lines, such as a sentence or a command
-continued after a trailing `|` or `\`, joins them with spaces; a `$(` that does not close on its
-own line binds every line to the end of its code block, and so does every further line a
-trailing `\` continues it onto). The entry stops matching when any of those lines changes, and an
+continued after a trailing `|` or `\`, joins them with spaces, and so does every further line a
+trailing `\` continues it onto; a `$(`, `<(` or backtick substitution that does not close on its
+own line, or that holds a here-document or `case`, binds every line to the end of its code
+block). The entry stops matching when any of those lines changes, and an
 entry that no longer matches fails.
 
 `scripts/audit_skill_text.py` is the canonical copy. Other marketplaces, such as
