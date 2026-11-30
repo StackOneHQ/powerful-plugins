@@ -227,7 +227,8 @@ other rules are warnings on the pull request, so fix or explain each one. When a
 in a plugin here is the point of that plugin, accept it under `reviewed_local` in
 `.external-skill-audit-allowlist.json` (plugin, rule, file, the whole trimmed source
 line and a rationale; a finding that spans several lines, such as a sentence or a command
-continued after a trailing `|` or `\` or a `$(` that closes on a later line, joins them with spaces, and so does every further line a
+continued after a trailing `|` or `\`, joins them with spaces; a `$(` that does not close on its
+own line binds every line to the end of its code block, and so does every further line a
 trailing `\` continues it onto). The entry stops matching when any of those lines changes, and an
 entry that no longer matches fails.
 

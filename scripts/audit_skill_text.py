@@ -159,7 +159,7 @@ _SUBSTITUTED_DOWNLOAD = re.compile(
     r"|(?<![\w.])\.\s+"
     r"|\b(?:(?:python|pypy)(?:\d+(?:\.\d+)?)?|node(?:js)?|perl|ruby|php)"
     r"(?:(?:\s+-[\w-]*){1,4}=?|(?:\s+-[\w-]*){0,4}\s+))"
-    r"(?:\d*<(?:<<)?\s*)?(?:\$\(|<\(|`)\s*(?:[^)`\n]{0,80}?[\s;&|(])?(?:[\w./-]*/)?(?:curl|wget)\b"
+    r"(?:\d*<(?:<<)?\s*)?(?:\$\(|<\(|`)\s*(?:case\b[^`\n]{0,80}?[\s;&|()]|[^)`\n]{0,80}?[\s;&|(])?(?:[\w./-]*/)?(?:curl|wget)\b"
     r"|\b(?:iex|Invoke-Expression)\b[\s($]{0,8}(?:irm|iwr|Invoke-WebRequest|Invoke-RestMethod)\b",
     re.IGNORECASE,
 )
@@ -217,8 +217,10 @@ _PACKAGE_SPEC = re.compile(_PACKAGE)
 # npm reads @1 and @1.2 as ranges; pip's ==1.2 is exact.
 _EXACT_VERSION = re.compile(r"(?:@v?\d+\.\d+\.\d+|==v?\d+(?:\.\d+)*)(?:[-+][\w.]+)?")
 _EXCERPT = 160
-# How far a substitution's closing `)` is looked for.
-_SUBSTITUTION_SPAN = 4096
+# A substitution with these runs on past a `)` the quote scan would take as its end.
+_OPAQUE_SUBSTITUTION = re.compile(r"<<(?!<)|\bcase\b")
+_CASE_WORD = re.compile(r"(?:case|esac)(?![\w-])")
+_FENCE = re.compile(r"^[ \t]*(?:```|~~~)", re.MULTILINE)
 _TRANSFER = re.compile(r"\b(?P<tool>curl|wget)\b", re.IGNORECASE)
 _COMMAND_BREAK = re.compile(r"&&|\|[|&]?|;")
 # Case-sensitive: curl's -f and -D download, its -F and -d upload. A short upload flag may end a
@@ -448,22 +450,89 @@ def _pipes_to_shell(text: str) -> list[tuple[int, int, str]]:
     return hits
 
 
+def _scan_shell(
+    text: str, start: int, end: int, quote: str, stack: list[str], stop: int = -1
+) -> tuple[int, str]:
+    """Walk ``text[start:end]`` as shell, tracking quotes and ``$(``/``<(`` nesting in
+    ``stack`` (the quote each substitution interrupted). Returns the offset just past the
+    ``)`` that brings the nesting down to ``stop`` (-1 when none does) and the quote state.
+    A ``)`` inside quotes or a comment does not close: ``$(printf ')'``."""
+    index = start
+    while index < end:
+        char = text[index]
+        if quote == "'":
+            if char == "'":
+                quote = ""
+        elif char == "\\":
+            index += 1
+        elif char == '"':
+            quote = "" if quote == '"' else '"'
+        elif char == "'" and not quote:
+            quote = "'"
+        elif char in "$<" and text.startswith("(", index + 1):
+            stack.append(quote)
+            quote = ""
+            index += 1
+        elif char == ")" and not quote and stack:
+            if stack[-1] == "case":
+                pass  # a case pattern, `a)`, not the end of the substitution
+            else:
+                quote = stack.pop()
+                if len(stack) == stop:
+                    return index + 1, quote
+        elif not quote and stack and _CASE_WORD.match(text, index) and (
+            index == start or text[index - 1] in " \t\n;&|("
+        ):
+            # Inside a substitution, `case ... esac` holds pattern parentheses.
+            if text.startswith("case", index):
+                stack.append("case")
+            elif stack[-1] == "case":
+                stack.pop()
+            index += 4
+            continue
+        elif char == "#" and not quote and (index == start or text[index - 1] in " \t\n;&|("):
+            newline = text.find("\n", index, end)
+            index = end if newline < 0 else newline
+            continue
+        index += 1
+    return -1, quote
+
+
 def _substitution_end(text: str, at: int) -> int:
-    """The offset just past the `)` or backtick that closes the substitution opening at ``at``,
-    or ``_SUBSTITUTION_SPAN`` characters on when none does."""
-    limit = min(len(text), at + _SUBSTITUTION_SPAN)
+    """The offset the finding for a substitution opening at ``at`` spans to: just past the
+    `)` or backtick that closes it on the same line. A substitution that runs onto later
+    lines, or holds a here-document or a ``case`` (whose ``)`` the scan cannot follow), spans
+    to the end of its fenced code block, so a reviewed line covers every command it runs."""
+    line_end = text.find("\n", at)
+    line_end = len(text) if line_end < 0 else line_end
     if text[at] == "`":
-        close = text.find("`", at + 1, limit)
-        return close + 1 if close >= 0 else limit
-    depth = 1
-    for index in range(at + 2, limit):
-        if text[index] == "(":
-            depth += 1
-        elif text[index] == ")":
-            depth -= 1
-            if not depth:
-                return index + 1
-    return limit
+        close = text.find("`", at + 1, line_end)
+        if close >= 0:
+            return close + 1
+    else:
+        close, _ = _scan_shell(text, at + 2, line_end, "", [""], stop=0)
+        body = text[at:close] if close >= 0 else ""
+        if close >= 0 and not _OPAQUE_SUBSTITUTION.search(body):
+            return close
+    fence = _FENCE.search(text, line_end)
+    return fence.start() if fence else len(text)
+
+
+def _join_substitution_lines(text: str) -> str:
+    """``text`` with each newline inside an unclosed ``$(`` or ``<(`` made a space, offsets
+    unchanged, so ``bash -c "$(`` followed by ``curl ...`` on the next line reads as one
+    command. Quotes do not carry from one top-level line to the next (prose apostrophes)."""
+    parts: list[str] = []
+    quote = ""
+    stack: list[str] = []
+    offset = 0
+    for _, line in _lines(text):
+        if not stack:
+            quote = ""
+        _, quote = _scan_shell(text, offset, offset + len(line), quote, stack)
+        parts.extend((line, " " if stack else "\n"))
+        offset += len(line) + 1
+    return "".join(parts)[:-1]
 
 
 def _takes_value(word: str, flags: frozenset[str]) -> bool:
@@ -834,7 +903,9 @@ def audit_text(
 ) -> list[Finding]:
     """Findings for one instruction file's text. An upload to ``trusted_domains`` is allowed."""
     # A backslash-newline continues a shell command; spaces keep every offset in place.
-    logical = _join_pipe_continuations(text.replace("\\\r\n", "   ").replace("\\\n", "  "))
+    logical = _join_substitution_lines(
+        _join_pipe_continuations(text.replace("\\\r\n", "   ").replace("\\\n", "  "))
+    )
     line_starts = [offset for offset, _ in _lines(text)]
     findings: set[Finding] = set()
     checks: tuple[tuple[str, Callable[[str], list[tuple[int, int, str]]]], ...] = (
