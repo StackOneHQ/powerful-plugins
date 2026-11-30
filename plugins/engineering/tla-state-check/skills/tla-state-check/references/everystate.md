@@ -7,18 +7,26 @@ no install script and needs no Java.
 
 ## Command
 
+Fetch the package once per scratch directory, check its hash against the pin below, then run
+the checker from that local tarball:
+
 ```bash
-npx -y everystate@0.4.3 -config <spec>.cfg <spec>.tla
+npm pack everystate@0.4.3
+node -e "const h='sha512-'+require('crypto').createHash('sha512').update(require('fs').readFileSync('everystate-0.4.3.tgz')).digest('base64');if(h!==process.argv[1]){console.error('everystate-0.4.3.tgz does not match the pinned hash: '+h);process.exit(1)}" sha512-zG2jpVd194+ZAItfGB7wwMhJmUwHD32QBIZpa1rTS/hBhr1L+Do/69l+g4lu0VyPQ9rz6t4lSMF3G7tt+4SK8g==
+npm exec --yes --package=./everystate-0.4.3.tgz -- everystate -config <spec>.cfg <spec>.tla
 ```
 
-Run it from the scratch directory that holds the spec. Keep the version pinned: the exit codes
-and output below were checked against 0.4.3. The only network access is `npx` fetching that
-package from the npm registry; ask the user before the first fetch in a session.
+Run all three from the scratch directory that holds the spec. Later runs in the same directory
+skip the first two lines. If the hash check fails, stop: do not run the checker, and tell the
+user the hash npm served.
 
-npm checks the downloaded tarball against the registry's integrity hash. For 0.4.3 that hash is
-`sha512-zG2jpVd194+ZAItfGB7wwMhJmUwHD32QBIZpa1rTS/hBhr1L+Do/69l+g4lu0VyPQ9rz6t4lSMF3G7tt+4SK8g==`.
-A user who wants to compare it can run `npm view everystate@0.4.3 dist.integrity` themselves;
-the agent does not make that extra registry request. Do not check for an installed copy with
+The hash is the pin. A version number alone trusts the registry to serve the same bytes, and
+npm's own integrity check compares the tarball with a hash fetched from that same registry. The
+check above compares it with the hash recorded here, from everystate 0.4.3 as published. The
+package has no dependencies and no install scripts, so the tarball is everything that runs.
+Keep the version and the hash together: the exit codes and output below were checked against
+0.4.3. The only network access is `npm pack` fetching that tarball from the npm registry; ask
+the user before the first fetch in a session. Do not check for an installed copy with
 `everystate --version` before the user's yes: it runs whatever binary is first on `PATH`.
 
 ## Flags
