@@ -205,7 +205,8 @@ also reads every Markdown file a pinned plugin ships, except repository material
 such as `README.md`, `docs/` and `tests/` that no manifest or entrypoint mapping declares
 (`scripts/audit_skill_text.py`). It fails on text
 that tells the agent to get a command past a safety classifier or permission prompt, a download
-piped into a shell, a package run that downloads whatever version is newest (`npx x@latest`,
+piped into a shell or into an interpreter that runs its input
+(`| python3`, `| node`), a package run that downloads whatever version is newest (`npx x@latest`,
 `npx -y x`, `pnpm dlx x`), a `curl` that sends data to a remote host, and a file it cannot read
 (too large, a symlinked folder, or a link out of the plugin). Read the flagged passage, then
 either accept it in `.external-skill-audit-allowlist.json` (plugin, pinned `sha`, rule, file
@@ -215,12 +216,13 @@ removed its entries.
 
 The `validate` check runs the same audit on the plugins in this repository that a pull request
 changes, including uncommitted files and plugins whose catalog source is new or points at another folder
-(`--catalog . --base origin/main`). Guardrail evasion, a download run by a shell (piped, or
+(`--catalog . --base origin/main`). Guardrail evasion, a download run by a shell or interpreter (piped, or
 through `bash -c "$(curl ...)"` and `<(curl ...)`) and an unauditable file fail the check; the
 other rules are warnings on the pull request, so fix or explain each one. When a blocking finding
 in a plugin here is the point of that plugin, accept it under `reviewed_local` in
 `.external-skill-audit-allowlist.json` (plugin, rule, file, the whole trimmed source
-line and a rationale). The entry stops matching when the line changes, and an entry that no
+line and a rationale; a finding that spans several lines, such as a sentence, joins them with
+spaces). The entry stops matching when any of those lines changes, and an entry that no
 longer matches fails.
 
 `scripts/audit_skill_text.py` is the canonical copy. Other marketplaces, such as

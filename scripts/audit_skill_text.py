@@ -15,7 +15,7 @@ import shlex
 import subprocess
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
@@ -86,6 +86,13 @@ _COMMAND_END = re.compile(r"[|;&]")
 _SHELL_NAME = re.compile(r"(?:ba|z|da|k)?sh(?:\.exe)?", re.IGNORECASE)
 # PowerShell runs what either kind of downloader fetched: `curl ... | pwsh -`, `irm ... | iex`.
 _POWERSHELL_NAME = re.compile(r"iex|Invoke-Expression|(?:powershell|pwsh)(?:\.exe)?", re.IGNORECASE)
+# An interpreter runs its standard input when no script, module or code argument follows it:
+# `| python3`, `| node -`, `| sudo perl`. `| python3 -m json.tool` reads it as data.
+_INTERPRETER = re.compile(
+    r"(?:python|pypy)(?:\d+(?:\.\d+)?)?(?:\.exe)?|node(?:js)?(?:\.exe)?|perl|ruby|php",
+    re.IGNORECASE,
+)
+_INFO_FLAGS = frozenset({"--help", "--version", "-h", "-V"})
 _PIPE = re.compile(r"(?<!\|)\|(?!\|)")
 # A download a shell runs without a pipe: bash -c "$(curl ...)", bash <(curl ...),
 # source <(curl ...) and iex (irm ...). The gap after the shell name is capped so the scan stays
@@ -113,13 +120,13 @@ _PACKAGE = (
 # from node_modules. Where the package is missing, npx without a TTY downloads the newest release.
 # `npx -p x cmd` and `npx --package=x cmd` install x explicitly, so x needs an exact version.
 _NPX_PACKAGE = re.compile(
-    r"\b(?:npx|bunx)\s+(?:-{1,2}[\w-]+(?:=\S*)?\s+)*?(?:-p|--package)(?:\s+|=)" + _PACKAGE
+    r"\b(?:npx|bunx)\s+(?:-[\w-]+(?:=\S*)?\s+)*?(?:-p|--package)(?:\s+|=)" + _PACKAGE
 )
 _NPX = re.compile(
-    r"\b(?:npx|bunx)\s+(?P<flags>(?:-{1,2}[\w-]+(?:=\S*)?\s+)*)" + _PACKAGE
+    r"\b(?:npx|bunx)\s+(?P<flags>(?:-[\w-]+(?:=\S*)?\s+)*)" + _PACKAGE
 )
 _ALWAYS_FETCH = re.compile(
-    r"\b(?:pnpm\s+dlx|yarn\s+dlx|uvx|pipx\s+run)\s+(?:-{1,2}[\w-]+\s+)*" + _PACKAGE
+    r"\b(?:pnpm\s+dlx|yarn\s+dlx|uvx|pipx\s+run)\s+(?:-[\w-]+\s+)*" + _PACKAGE
 )
 # npm reads @1 and @1.2 as ranges; pip's ==1.2 is exact.
 _EXACT_VERSION = re.compile(r"(?:@v?\d+\.\d+\.\d+|==v?\d+(?:\.\d+)*)(?:[-+][\w.]+)?")
@@ -131,7 +138,7 @@ _COMMAND_BREAK = re.compile(r"&&|\|\|?|;")
 _SENDS_DATA = re.compile(
     r"(?:^|\s)(?:-[A-Za-z0-9]*[dFT]|-X\s*(?i:POST|PUT|PATCH)\b|"
     r"--(?:request|meth(?:od?)?)[\s=]+(?i:POST|PUT|PATCH)\b|--jso?n?\b|"
-    r"--data[\w-]*|--form[\w-]*|--upl[\w-]*|--(?:post|body)-[\w-]+)"
+    r"--data[\w-]*|--form[\w-]*|--upl[\w-]*|--url-q[\w-]*|--(?:post|body)-[\w-]+)"
 )
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
 
@@ -161,8 +168,8 @@ _TOOLS = {
                 "--data-urlencode", "--dump-header", "--form", "--form-string", "--header",
                 "--json", "--key", "--limit-rate", "--max-filesize", "--max-time",
                 "--oauth2-bearer", "--output", "--range", "--referer", "--request", "--retry",
-                "--retry-delay", "--retry-max-time", "--upload-file", "--user", "--user-agent",
-                "--write-out",
+                "--retry-delay", "--retry-max-time", "--upload-file", "--url-query", "--user",
+                "--user-agent", "--write-out",
             }
         ),
         reroute_flags=frozenset("Kx"),
@@ -193,12 +200,13 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n\s*\n|\n\s*[-*\d]+[.)]?\s")
 
 @dataclass(frozen=True, order=True)
 class Finding:
-    """One risky instruction, located by plugin-relative file and line."""
+    """One risky instruction, located by plugin-relative file and the lines it spans."""
 
     file: str
     line: int
     rule: str
     excerpt: str
+    last_line: int = field(default=0, compare=False)
 
 
 def _lines(text: str) -> Iterator[tuple[int, str]]:
@@ -207,6 +215,18 @@ def _lines(text: str) -> Iterator[tuple[int, str]]:
     for line in text.split("\n"):
         yield offset, line
         offset += len(line) + 1
+
+
+def _join_pipe_continuations(text: str) -> str:
+    """``text`` with the newline after a trailing pipe made a space, offsets unchanged, except
+    on Markdown table rows (lines that start with a pipe)."""
+    parts: list[str] = []
+    for _, line in _lines(text):
+        joins = line.rstrip(" \t\r").endswith("|") and not line.lstrip().startswith("|")
+        if joins and line.endswith("\r"):
+            line = line[:-1] + " "
+        parts.extend((line, " " if joins else "\n"))
+    return "".join(parts)[:-1]
 
 
 def _excerpt(text: str) -> str:
@@ -238,9 +258,9 @@ def _guardrail_evasion(text: str) -> list[tuple[int, str]]:
 
 
 def _pipes_to_shell(text: str) -> list[tuple[int, str]]:
-    """A pipe into a shell whose command chain, back to the last ``;``/``&&``/``||``, starts
-    with a downloader, or a download a shell runs by substitution. Positions are collected once
-    per line, so the scan stays linear."""
+    """A pipe into a shell, or an interpreter that runs its input, whose command chain, back to
+    the last ``;``/``&&``/``||``, starts with a downloader, or a download a shell runs by
+    substitution. Positions are collected once per line, so the scan stays linear."""
     hits: list[tuple[int, str]] = []
     for offset, line in _lines(text):
         probe = line.translate(_DROP_QUOTING)
@@ -276,7 +296,8 @@ def _pipes_to_shell(text: str) -> list[tuple[int, str]]:
 
 def _pipe_targets(bare: str) -> Iterator[tuple[int, int, bool]]:
     """Each pipe whose command, past any wrapper such as sudo or env and their options, is a
-    shell or PowerShell: its offset, where the shell name ends, and whether it is PowerShell."""
+    shell, PowerShell or an interpreter that runs its input: its offset, where the command
+    name ends, and whether it is PowerShell."""
     for pipe in _PIPE.finditer(bare):
         position = pipe.end()
         skip_value = False
@@ -298,6 +319,10 @@ def _pipe_targets(bare: str) -> Iterator[tuple[int, int, bool]]:
                 yield pipe.start(), end, False
             elif _POWERSHELL_NAME.fullmatch(name):
                 yield pipe.start(), end, True
+            elif _INTERPRETER.fullmatch(name):
+                rest = _WORD.findall(window, token.end())
+                if all(word.startswith("-") and word not in _INFO_FLAGS for word in rest):
+                    yield pipe.start(), end, False
             break
 
 
@@ -454,7 +479,7 @@ def audit_text(
 ) -> list[Finding]:
     """Findings for one instruction file's text. An upload to ``trusted_domains`` is allowed."""
     # A backslash-newline continues a shell command; spaces keep every offset in place.
-    logical = text.replace("\\\r\n", "   ").replace("\\\n", "  ")
+    logical = _join_pipe_continuations(text.replace("\\\r\n", "   ").replace("\\\n", "  "))
     line_starts = [offset for offset, _ in _lines(text)]
     findings: set[Finding] = set()
     checks = (
@@ -466,7 +491,8 @@ def audit_text(
     for rule, check in checks:
         for offset, snippet in check(logical):
             line = bisect_right(line_starts, offset)
-            findings.add(Finding(relative_path, line, rule, _excerpt(snippet)))
+            last = bisect_right(line_starts, offset + max(len(snippet.rstrip()) - 1, 0))
+            findings.add(Finding(relative_path, line, rule, _excerpt(snippet), last))
     return sorted(findings)
 
 
@@ -485,22 +511,37 @@ def _audit_file(
     return audit_text(relative, target.read_text(encoding="utf-8", errors="replace"), trusted_domains)
 
 
-def _declared_components(root: Path, codex: bool) -> tuple[str, ...]:
+def _declared_components(root: Path, codex: bool) -> tuple[tuple[str, ...], list[Finding]]:
     """Skill, command and agent paths the plugin's manifests declare in place of the default
-    folders, relative to the root. Paths that leave the root are left to the manifest check.
-    ``codex`` adds the skills a Codex manifest declares; this repository's own are generated."""
+    folders, relative to the root, and a finding for each manifest that cannot be read safely.
+    Paths that leave the root are left to the manifest check. ``codex`` adds the skills a Codex
+    manifest declares; this repository's own are generated."""
     paths: list[str] = []
+    findings: list[Finding] = []
     manifests: list[tuple[str, tuple[str, ...]]] = [(".claude-plugin", ("skills", "commands", "agents"))]
     if codex:
         manifests.append((".codex-plugin", ("skills",)))
+    real_root = root.resolve()
     for folder, keys in manifests:
+        link = root / folder / "plugin.json"
+        if not (link.exists() or link.is_symlink()):
+            continue
+        path = link.resolve()
         try:
-            manifest = json.loads((root / folder / "plugin.json").read_text(encoding="utf-8"))
+            if not (
+                path.is_relative_to(real_root)
+                and path.is_file()
+                and path.stat().st_size <= MAX_FILE_BYTES
+            ):
+                reason = "manifest is too large or not a file in the plugin"
+                findings.append(Finding(f"{folder}/plugin.json", 1, "unauditable", reason))
+                continue
+            manifest = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, ValueError):
             continue
         if isinstance(manifest, dict):
             paths.extend(_component_paths(manifest, keys))
-    return tuple(paths)
+    return tuple(paths), findings
 
 
 def _component_paths(manifest: dict[str, Any], keys: tuple[str, ...]) -> list[str]:
@@ -529,9 +570,8 @@ def audit_tree(
     directory, a link that leaves the root, or a name with a control character (which could
     forge a CI log command) is reported as unauditable.
     """
-    findings: list[Finding] = []
     audited: set[str] = set()
-    declared = _declared_components(root, codex_manifest)
+    declared, findings = _declared_components(root, codex_manifest)
     entrypoints = (*entrypoints, *(path for path in declared if (root / path).is_file()))
     declared_roots = {PurePosixPath(path).parts[0] for path in declared}
     for directory, subdirectories, names in os.walk(root):
@@ -744,20 +784,25 @@ def _annotate(level: str, path: str, finding: Finding) -> str:
     )
 
 
-def _source_line(plugin: Path, finding: Finding) -> str:
-    """The trimmed line a finding starts on, joined with the lines a trailing backslash
-    continues it onto, or "" when the file cannot be read."""
+def _read_lines(path: Path) -> list[str]:
+    # Split as audit_text numbers lines: splitlines() also breaks on \f, \v and U+2028.
     try:
-        lines = (plugin / finding.file).read_text(encoding="utf-8").splitlines()
+        return path.read_text(encoding="utf-8").split("\n")
     except (OSError, UnicodeError):
-        return ""
+        return []
+
+
+def _source_line(lines: list[str], finding: Finding) -> str:
+    """The trimmed lines a finding spans, with those a trailing backslash continues it onto,
+    joined by spaces, or "" when the file has no such line."""
     index = finding.line - 1
     if not 0 <= index < len(lines):
         return ""
-    joined = [lines[index].strip()]
-    while joined[-1].endswith("\\") and index + 1 < len(lines):
-        index += 1
-        joined.append(lines[index].strip())
+    last = min(max(finding.last_line, finding.line), len(lines)) - 1
+    joined = [line.strip() for line in lines[index : last + 1]]
+    while joined[-1].endswith("\\") and last + 1 < len(lines):
+        last += 1
+        joined.append(lines[last].strip())
     return " ".join(joined)
 
 
@@ -780,9 +825,17 @@ def audit_catalog(
         else:
             print(f"{level}: {name}: {path}:{finding.line}: {finding.rule}: {finding.excerpt}")
 
+    excepted = {(name, rule, file) for name, rule, file, _ in exceptions}
     for name, folder in sorted(plugins.items()):
+        sources: dict[str, list[str]] = {}
         for finding in audit_tree(root / folder, trusted_domains):
-            key = (name, finding.rule, finding.file, _source_line(root / folder, finding))
+            if (name, finding.rule, finding.file) in excepted:
+                if finding.file not in sources:
+                    sources[finding.file] = _read_lines(root / folder / finding.file)
+                line = _source_line(sources[finding.file], finding)
+            else:
+                line = ""
+            key = (name, finding.rule, finding.file, line)
             if key in exceptions:
                 used.add(key)
                 continue
