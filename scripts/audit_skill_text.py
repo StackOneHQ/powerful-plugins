@@ -223,6 +223,22 @@ _UNESCAPED_BACKTICK = re.compile(r"(?:\\.|[^\\`])*`")
 _CASE_WORD = re.compile(r"(?:case|esac)(?![\w-])")
 _FENCE = re.compile(r"^[ \t]*(?:```|~~~)", re.MULTILINE)
 _INDENTED_CODE = re.compile(r"(?: {4}|\t)")
+# A fence that holds prose, not commands: its inline code is Markdown, not substitutions.
+_PROSE_FENCE = re.compile(
+    r"[ \t]*(?:```|~~~)[ \t]*(?:markdown|md|mdx|text|txt|plain|plaintext)\b", re.IGNORECASE
+)
+
+
+def _code_lines(text: str) -> Iterator[tuple[int, str, bool, bool]]:
+    """Each line of ``text`` with its offset, whether it is a fence line and whether it reads
+    as shell code: inside a fenced block other than a prose one, or indented as Markdown code."""
+    code_fence: bool | None = None  # None outside a fence
+    for offset, line in _lines(text):
+        if _FENCE.match(line):
+            code_fence = not _PROSE_FENCE.match(line) if code_fence is None else None
+            yield offset, line, True, False
+        else:
+            yield offset, line, False, bool(code_fence or _INDENTED_CODE.match(line))
 _TRANSFER = re.compile(r"\b(?P<tool>curl|wget)\b", re.IGNORECASE)
 _COMMAND_BREAK = re.compile(r"&&|\|[|&]?|;")
 # Case-sensitive: curl's -f and -D download, its -F and -d upload. A short upload flag may end a
@@ -540,18 +556,17 @@ def _join_substitution_lines(text: str) -> str:
     quote = ""
     stack: list[str] = []
     offset = 0
-    fenced = False
-    for _, line in _lines(text):
+    for _, line, fence, code in _code_lines(text):
         comments: list[int] = []
-        if _FENCE.match(line):
-            quote, stack, fenced = "", [], not fenced
+        if fence:
+            quote, stack = "", []
         else:
             if not stack and quote == "'":
                 quote = ""
             _, quote = _scan_shell(
                 text, offset, offset + len(line), quote, stack, comments=comments
             )
-            if not stack and quote == '"' and not (fenced or _INDENTED_CODE.match(line)):
+            if not stack and quote == '"' and not code:
                 quote = ""  # a prose quotation
         joined = bool(stack) or quote == '"'
         if joined and comments:
@@ -898,7 +913,10 @@ def _hidden_send(command: str, shell: bool) -> bool:
     if plain and plain.start() == _quoted_offset(command, transfer.start()):
         return False
     # Only the disguised command's own arguments: `x=$(cu"rl" url)` opens with an expansion.
-    return _expands(command[_quoted_offset(command, transfer.end()) :], shell)
+    # They keep the quote they sit in: in `bash -c "cu'rl' x/'$T'"` the `'` are literal.
+    cut = _quoted_offset(command, transfer.end())
+    _, quote = _scan_shell(command, 0, cut, "", [])
+    return _expands(quote + command[cut:], shell)
 
 
 def _quoted_offset(command: str, kept: int) -> int:
@@ -947,10 +965,7 @@ def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, in
     # a file of many curls linear.
     first_proxy = _PROXY_ENVIRONMENT.search(text)
     proxy_at = first_proxy.start() if first_proxy else len(text)
-    fenced = False
-    for offset, line in _lines(text):
-        if _FENCE.match(line):
-            fenced = not fenced
+    for offset, line, _, code in _code_lines(text):
         if not _TRANSFER.search(line.translate(_DROP_QUOTING)):
             continue
         shell = _unquoted(line)
@@ -961,13 +976,13 @@ def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, in
             command = line[begin:end]
             transfer = _TRANSFER.search(command)
             stop = offset + begin + len(command.rstrip())
-            if transfer and _sends(command, transfer, fenced):
+            if transfer and _sends(command, transfer, code):
                 tool = transfer.group("tool").lower()
                 proxied = proxy_at < offset + begin + transfer.start()
                 if proxied or not _sends_only_to_trusted(command[transfer.end() :], tool, domains):
                     start = offset + begin + transfer.start()
                     hits.append((start, stop, command[transfer.start() :]))
-            elif _hidden_send(command, fenced):
+            elif _hidden_send(command, code):
                 start = len(command) - len(command.lstrip())
                 hits.append((offset + begin + start, stop, command.strip()))
     return hits
