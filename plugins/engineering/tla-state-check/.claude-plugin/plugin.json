@@ -1,7 +1,7 @@
 {
   "name": "tla-state-check",
   "version": "1.0.0",
-  "description": "Find the state machines a codebase never drew, model each in TLA+ outside the repo, model check them with everystate, and report only counterexamples confirmed against the code.",
+  "description": "Find the state machines a codebase never drew, model each in TLA+ outside the repo, model check them with everystate, and check every counterexample against the code before calling it a bug.",
   "author": {
     "name": "StackOne",
     "url": "https://github.com/StackOneHQ"

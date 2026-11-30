@@ -2,7 +2,8 @@
 
 Finds the state machines a codebase never drew, models each one in TLA+ in a scratch
 directory, model checks them with [everystate](https://github.com/mattzcarey/everystate), and
-reports only the counterexamples that hold against the code at the commit under review.
+checks every counterexample against the code at the commit under review. The report separates
+real bugs from unverified traces and model mistakes.
 
 ## Installation
 
@@ -65,7 +66,8 @@ checked.
 - Write or commit specs into the target repository.
 - Open issues, branches or pull requests, unless you ask for that in the session.
 - Send your code, specs, traces, transcripts or environment variables anywhere. The only
-  network access is `npx` fetching the pinned `everystate@0.4.3` package from the npm registry.
+  network access is `npx` fetching the pinned `everystate@0.4.3` package from the npm registry,
+  which the agent asks you about before the first run in a session.
 - Collect telemetry, run install hooks, or pipe a download into a shell.
 
 ## Requirements

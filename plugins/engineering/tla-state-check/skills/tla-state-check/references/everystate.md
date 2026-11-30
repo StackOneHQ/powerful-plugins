@@ -13,7 +13,12 @@ npx -y everystate@0.4.3 -config <spec>.cfg <spec>.tla
 
 Run it from the scratch directory that holds the spec. Keep the version pinned: the exit codes
 and output below were checked against 0.4.3. The only network access is `npx` fetching that
-package from the npm registry.
+package from the npm registry; ask the user before the first fetch in a session.
+
+npm checks the downloaded tarball against the registry's integrity hash. For 0.4.3 that hash is
+`sha512-zG2jpVd194+ZAItfGB7wwMhJmUwHD32QBIZpa1rTS/hBhr1L+Do/69l+g4lu0VyPQ9rz6t4lSMF3G7tt+4SK8g==`;
+`npm view everystate@0.4.3 dist.integrity` prints it, so a user who wants to can compare before
+the first run. `everystate --version` prints the installed version.
 
 ## Flags
 
