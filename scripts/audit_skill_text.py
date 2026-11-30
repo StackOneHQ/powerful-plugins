@@ -337,8 +337,19 @@ def _is_trusted_destination(argument: str, domains: tuple[str, ...]) -> bool:
         return False
 
 
-@lru_cache(maxsize=4096)
 def _sends_only_to_trusted(arguments: str, tool: str, domains: tuple[str, ...]) -> bool:
+    # Repeated short commands are parsed once; long ones are not kept in memory.
+    if len(arguments) <= 1024:
+        return _sends_only_to_trusted_cached(arguments, tool, domains)
+    return _parse_sends_only_to_trusted(arguments, tool, domains)
+
+
+@lru_cache(maxsize=1024)
+def _sends_only_to_trusted_cached(arguments: str, tool: str, domains: tuple[str, ...]) -> bool:
+    return _parse_sends_only_to_trusted(arguments, tool, domains)
+
+
+def _parse_sends_only_to_trusted(arguments: str, tool: str, domains: tuple[str, ...]) -> bool:
     """Whether every destination of one curl or wget command is a trusted host.
 
     ``arguments`` stops before any shell comment. Unparseable arguments, such as a quote that
