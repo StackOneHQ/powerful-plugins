@@ -7,19 +7,33 @@ no install script and needs no Java.
 
 ## Command
 
+Two commands, both from the scratch directory that holds the spec. The first downloads the
+0.4.3 tarball, hashes it in memory and, only if the hash matches the pin, writes it to a
+`.part` file and renames that to `everystate-0.4.3.tgz`, so a failed write never leaves a
+partial tarball under that name. The second runs the checker from that file:
+
 ```bash
-npx -y everystate@0.4.3 -config <spec>.cfg <spec>.tla
+node -e "const u='https://registry.npmjs.org/everystate/-/everystate-0.4.3.tgz',p='sha512-zG2jpVd194+ZAItfGB7wwMhJmUwHD32QBIZpa1rTS/hBhr1L+Do/69l+g4lu0VyPQ9rz6t4lSMF3G7tt+4SK8g==';fetch(u).then(r=>{if(r.ok){return r.arrayBuffer()}throw new Error('HTTP '+r.status+' from '+u)}).then(b=>{const d=Buffer.from(b),h='sha512-'+require('crypto').createHash('sha512').update(d).digest('base64');if(h===p){const f=require('fs');f.writeFileSync('everystate-0.4.3.tgz.part',d);f.renameSync('everystate-0.4.3.tgz.part','everystate-0.4.3.tgz')}else{console.error('Hash mismatch, nothing written: '+h);process.exit(1)}}).catch(e=>{console.error('Download or save failed: '+e.message);process.exit(1)})"
+npm exec --yes --package=./everystate-0.4.3.tgz -- everystate -config <spec>.cfg <spec>.tla
 ```
 
-Run it from the scratch directory that holds the spec. Keep the version pinned: the exit codes
-and output below were checked against 0.4.3. The only network access is `npx` fetching that
-package from the npm registry; ask the user before the first fetch in a session.
+If the first command exits non-zero, stop: do not run the checker, and tell the user what it
+printed (a hash mismatch with the hash it got, or the download or save error). Run the first
+command again before each checker run, even when the tarball is already there: `npm exec`
+runs whatever the file holds at that moment, and the download is what checks it.
 
-npm checks the downloaded tarball against the registry's integrity hash. For 0.4.3 that hash is
-`sha512-zG2jpVd194+ZAItfGB7wwMhJmUwHD32QBIZpa1rTS/hBhr1L+Do/69l+g4lu0VyPQ9rz6t4lSMF3G7tt+4SK8g==`.
-A user who wants to compare it can run `npm view everystate@0.4.3 dist.integrity` themselves;
-the agent does not make that extra registry request. Do not check for an installed copy with
-`everystate --version` before the user's yes: it runs whatever binary is first on `PATH`.
+The hash is the pin. A version number alone trusts the registry to serve the same bytes, and
+npm's own integrity check compares the tarball with a hash fetched from that same registry. This
+command compares it with the hash recorded here, from everystate 0.4.3 as published, before
+anything from the package is written to disk or run. It fetches a fixed registry URL rather than
+using `npm pack`, which follows whatever tarball location the registry metadata names and can
+run a `prepare` script from a git source before any check. The package has no dependencies and
+no install scripts, so the tarball is everything that runs. The command has no `!`, so Windows
+`cmd.exe` with delayed expansion leaves it intact. It needs Node.js 18 or later for `fetch`.
+Keep the version and the hash together: the exit codes and output below were checked against
+0.4.3. The only network access is that download from the npm registry; ask the user before the
+first one in a session. Do not check for an installed copy with `everystate --version` before
+the user's yes: it runs whatever binary is first on `PATH`.
 
 ## Flags
 

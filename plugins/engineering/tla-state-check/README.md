@@ -66,14 +66,16 @@ checked.
 - Write or commit specs into the target repository.
 - Open issues, branches or pull requests, unless you ask for that in the session.
 - Send your code, specs, traces, transcripts or environment variables anywhere. The only
-  network access is `npx` fetching the pinned `everystate@0.4.3` package from the npm registry,
-  which the agent asks you about before the first run in a session.
+  network access is downloading the `everystate@0.4.3` tarball from a fixed npm registry URL,
+  which the agent asks you about before the first run in a session. The download checks the
+  tarball's sha512 against the hash pinned in the skill, writes nothing if it differs, and the
+  agent then stops.
 - Collect telemetry, run install hooks, or pipe a download into a shell.
 
 ## Requirements
 
 - Claude Code v2.x+ or OpenAI Codex
-- Node.js with `npx`, and access to the npm registry for the first run
+- Node.js 18 or later with `npm`, and access to the npm registry
 
 ## Contributing
 

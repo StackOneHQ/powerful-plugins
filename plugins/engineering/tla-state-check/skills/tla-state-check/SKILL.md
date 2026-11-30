@@ -50,7 +50,7 @@ Places implicit state machines hide:
 - Report only. Opening issues, fix branches or pull requests needs the user's explicit yes in
   this session.
 - Running the checker downloads and executes a third-party npm package with the user's
-  permissions, so ask once per session before the first `npx` run, naming the package and
+  permissions, so ask once per session before the first fetch, naming the package and
   version. Ask even when an `everystate` is already installed: running `everystate --version`
   executes whatever binary is first on the `PATH`, so do not run it before the user's yes. The
   only network use is that fetch from the npm registry. Do not send code, specs, traces,
@@ -72,8 +72,9 @@ through this pipeline in order:
    code allows: two workers, a redelivered message, a timer firing after cancel, a crash between
    two writes. Keep constants tiny (two workers, two items, retry limit 2) so the check finishes
    in seconds.
-2. **Run everystate** from the scratch directory:
-   `npx -y everystate@0.4.3 -config <spec>.cfg <spec>.tla`, then read the exit code. The command, flags and exit codes are in `references/everystate.md`.
+2. **Run everystate** from the scratch directory with the hash-pinned command in
+   `references/everystate.md` (download the 0.4.3 tarball, keep it only if its sha512 matches
+   the pin, run it), then read the exit code. That file also has the flags and exit codes.
 3. **Check each counterexample against the code** at the recorded commit, step by step. Find the
    lines that allow each transition in the trace and look for a guard, lock, transaction,
    unique constraint or conditional update the model left out.
