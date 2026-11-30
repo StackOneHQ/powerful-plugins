@@ -219,6 +219,7 @@ _EXACT_VERSION = re.compile(r"(?:@v?\d+\.\d+\.\d+|==v?\d+(?:\.\d+)*)(?:[-+][\w.]
 _EXCERPT = 160
 # A substitution with these runs on past a `)` the quote scan would take as its end.
 _OPAQUE_SUBSTITUTION = re.compile(r"<<(?!<)|\bcase\b")
+_UNESCAPED_BACKTICK = re.compile(r"(?:\\.|[^\\`])*`")
 _CASE_WORD = re.compile(r"(?:case|esac)(?![\w-])")
 _FENCE = re.compile(r"^[ \t]*(?:```|~~~)", re.MULTILINE)
 _TRANSFER = re.compile(r"\b(?P<tool>curl|wget)\b", re.IGNORECASE)
@@ -501,9 +502,11 @@ def _substitution_end(text: str, at: int) -> int:
     line_end = text.find("\n", at)
     line_end = len(text) if line_end < 0 else line_end
     if text[at] == "`":
-        close = text.find("`", at + 1, line_end)
-        if close >= 0:
-            return close + 1
+        # The shell ends a backtick substitution at the first backtick not escaped by `\`,
+        # quotes or not.
+        backtick = _UNESCAPED_BACKTICK.match(text, at + 1, line_end)
+        if backtick:
+            return backtick.end()
     else:
         close, _ = _scan_shell(text, at + 2, line_end, "", [""], stop=0)
         body = text[at:close] if close >= 0 else ""
