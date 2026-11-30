@@ -30,9 +30,9 @@ RULES = (
 )
 
 # Upstream repository material at the plugin root that is not loaded as agent instructions,
-# unless audited text points at it (${CLAUDE_PLUGIN_ROOT}/docs/setup.md, ../../examples/):
-# those files are audited too. Below the root nothing is skipped: a skill can tell the agent to
-# read any file it ships.
+# unless audited text points at it (${CLAUDE_PLUGIN_ROOT}/docs/setup.md, ../../examples/,
+# ${CLAUDE_PLUGIN_ROOT}/README.md): those files are audited too. Below the root nothing is
+# skipped: a skill can tell the agent to read any file it ships.
 SKIPPED_DIRECTORIES = frozenset(
     {
         ".git",
@@ -121,18 +121,43 @@ _INTERPRETER = re.compile(
     re.IGNORECASE,
 )
 _INFO_FLAGS = frozenset({"--help", "--version", "-h", "-V"})
+# Per interpreter: options that take the next word as their value (`python3 -W ignore`), and
+# options that run code or a module rather than standard input (`python3 -c`, `node -e`).
+# Treating an option as one that takes a value can only add a finding, never hide one.
+_INTERPRETER_OPTIONS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    "python": (
+        frozenset({"-W", "-X", "-Q", "--check-hash-based-pycs"}),
+        frozenset({"-c", "-m"}),
+    ),
+    "pypy": (
+        frozenset({"-W", "-X", "-Q", "--check-hash-based-pycs"}),
+        frozenset({"-c", "-m"}),
+    ),
+    "node": (
+        frozenset(
+            {"-C", "-r", "--conditions", "--env-file", "--experimental-loader", "--import",
+             "--input-type", "--loader", "--require", "--title"}
+        ),
+        frozenset({"-c", "-e", "-p", "--check", "--eval", "--print", "--test"}),
+    ),
+    "perl": (frozenset({"-I", "-M", "-m"}), frozenset({"-e", "-E"})),
+    "ruby": (frozenset({"-C", "-E", "-I", "-r", "--encoding"}), frozenset({"-e"})),
+    "php": (frozenset({"-c", "-d", "-z"}), frozenset({"-B", "-E", "-F", "-R", "-f", "-r"})),
+}
 # `|&` pipes stderr too.
 _PIPE = re.compile(r"(?<!\|)\|&?(?!\|)")
 # A download a shell or interpreter runs without a pipe: bash -c "$(curl ...)",
-# bash <(curl ...), source <(curl ...), eval "$(curl ...)", python3 <(curl ...),
-# node -e "$(curl ...)" and iex (irm ...), with any command before the downloader inside the
+# bash <(curl ...), bash < <(curl ...), bash <<< "$(curl ...)", source <(curl ...),
+# eval "$(curl ...)", python3 <(curl ...), node -e "$(curl ...)", node --eval="$(curl ...)",
+# node -e"$(curl ...)" and iex (irm ...), with any command before the downloader inside the
 # substitution (`$(sudo curl`, `$(cd /tmp && curl`). Each gap is capped so the scan stays linear
 # on a line of repeated "sh".
 _SUBSTITUTED_DOWNLOAD = re.compile(
     r"(?:\b(?:(?:ba|z|da|k|mk|a|c|tc|y)?sh|fish)\b[^|;&$<`\n]{0,80}|\b(?:source|eval)\s+"
     r"|(?<![\w.])\.\s+"
-    r"|\b(?:(?:python|pypy)(?:\d+(?:\.\d+)?)?|node(?:js)?|perl|ruby|php)(?:\s+-[\w-]*){0,4}\s+)"
-    r"(?:\$\(|<\(|`)\s*(?:[^)`\n]{0,80}?[\s;&|(])?(?:[\w./-]*/)?(?:curl|wget)\b"
+    r"|\b(?:(?:python|pypy)(?:\d+(?:\.\d+)?)?|node(?:js)?|perl|ruby|php)"
+    r"(?:(?:\s+-[\w-]*){1,4}=?|(?:\s+-[\w-]*){0,4}\s+))"
+    r"(?:<(?:<<)?\s*)?(?:\$\(|<\(|`)\s*(?:[^)`\n]{0,80}?[\s;&|(])?(?:[\w./-]*/)?(?:curl|wget)\b"
     r"|\b(?:iex|Invoke-Expression)\b[\s($]{0,8}(?:irm|iwr|Invoke-WebRequest|Invoke-RestMethod)\b",
     re.IGNORECASE,
 )
@@ -151,13 +176,13 @@ _PACKAGE = (
 )
 # A bare `npx tool` is not flagged: it usually names the project's own dev tool, which npx runs
 # from node_modules. Where the package is missing, npx without a TTY downloads the newest release.
-# `npx -p x cmd` and `npx --package=x cmd` install x explicitly, so x needs an exact version.
-# `bun x`, `npm exec` and `npm x` are the same runners under another name.
+# `npx -p x cmd` and `npx --package=x cmd` install x explicitly, so x needs an exact version,
+# and so does each further -p of the same command. `bun x`, `npm exec` and `npm x` are the same
+# runners under another name.
 _NPX_RUNNER = r"\b(?:npx|bunx|bun\s+x|npm\s+(?:exec|x))\s+"
-_NPX_PACKAGE = re.compile(
-    _NPX_RUNNER + r"(?:-[\w-]+(?:=\S*)?\s+)*?(?:-p|--package)(?:\s+|=)" + _PACKAGE
-)
+_NPX_START = re.compile(_NPX_RUNNER)
 _NPX = re.compile(_NPX_RUNNER + r"(?P<flags>(?:-[\w-]+(?:=\S*)?\s+)*)" + _PACKAGE)
+_SPACE_SEPARATED = re.compile(r"\S+")
 # Runners that always download. An option that names the package to fetch (uvx --from,
 # pipx run --spec, pnpm dlx --package) makes the next word a command, so the option's value
 # needs the exact version instead; uvx --with adds a package that needs one too. The value of
@@ -172,7 +197,9 @@ _ALWAYS_FETCH = re.compile(
     r"(?P<flags>(?:" + _FETCH_VALUE_OPTIONS + r"\s+[^\s-]\S*\s+|-[\w-]+(?:=\S*)?\s+)*)"
     + _PACKAGE
 )
-_FETCH_SPEC = re.compile(r"(?P<option>--from|--spec|--package|--with|-p|-w)(?:\s+|=)(?P<spec>\S+)")
+_FETCH_SPEC = re.compile(
+    r"(?P<option>--from|--spec|--package|--with-editable|--with|-p|-w)(?:\s+|=)(?P<spec>\S+)"
+)
 _PACKAGE_SPEC = re.compile(_PACKAGE)
 # npm reads @1 and @1.2 as ranges; pip's ==1.2 is exact.
 _EXACT_VERSION = re.compile(r"(?:@v?\d+\.\d+\.\d+|==v?\d+(?:\.\d+)*)(?:[-+][\w.]+)?")
@@ -193,8 +220,8 @@ _SENDS_DATA = {
         r"(?:^|\s)(?:--meth(?:od?)?[\s=]+(?i:POST|PUT|PATCH)\b|--(?:post|body)-[\w-]+)"
     ),
 }
-# An environment proxy reroutes every request after it on the line: `https_proxy=... curl`,
-# `export ALL_PROXY=...; curl`.
+# An environment proxy reroutes every request after it: `https_proxy=... curl`,
+# `export ALL_PROXY=...; curl`, or an export on an earlier line.
 _PROXY_ENVIRONMENT = re.compile(r"\b(?:https?|all|ftp|socks)_proxy=", re.IGNORECASE)
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
 
@@ -353,13 +380,15 @@ def _pipes_to_shell(text: str) -> list[tuple[int, int, str]]:
             breaks = [
                 bisect_left(kept, m.end()) for m in _CHAIN_BREAK.finditer(_unquoted(line))
             ]
-            shells = [m.start() for m in _SHELL_DOWNLOADER.finditer(bare)]
-            powershell = sorted(
-                [*shells, *(m.start() for m in _PS_DOWNLOADER.finditer(bare))]
+            # pwsh pipes what irm fetched into a native command too: `irm ... | python3`.
+            starts = sorted(
+                [
+                    *(m.start() for m in _SHELL_DOWNLOADER.finditer(bare)),
+                    *(m.start() for m in _PS_DOWNLOADER.finditer(bare)),
+                ]
             )
             reported: set[int] = set()
-            for pipe, end, iex in _pipe_targets(bare):
-                starts = powershell if iex else shells
+            for pipe, end in _pipe_targets(bare):
                 before = bisect_left(starts, pipe)
                 if not before or starts[before - 1] in reported:
                     continue
@@ -391,21 +420,75 @@ def _takes_value(word: str, flags: frozenset[str]) -> bool:
     return False
 
 
-def _runs_stdin(arguments: list[str]) -> bool:
-    """Whether an interpreter given ``arguments`` runs its standard input: no script, module
-    or code argument before a ``-`` or /dev/stdin, and no --help or --version."""
-    for word in arguments:
+def _interpreter_options(name: str) -> tuple[frozenset[str], frozenset[str]]:
+    """The options of interpreter ``name`` that take the next word as their value, and those
+    that give it code or a module to run instead of its standard input."""
+    name = name.lower()
+    for prefix, options in _INTERPRETER_OPTIONS.items():
+        if name.startswith(prefix):
+            return options
+    return frozenset(), frozenset()
+
+
+def _runs_stdin(name: str, window: str, start: int) -> bool:
+    """Whether interpreter ``name``, given the words of ``window`` from ``start``, runs its
+    standard input: no script, module or code argument before a ``-`` or /dev/stdin, and no
+    --help or --version. Option values (``-W ignore``), redirections (``2>/dev/null``) and a
+    shell comment are not a script."""
+    value_options, code_options = _interpreter_options(name)
+    skip_value = False
+    for token in _WORD.finditer(window, start):
+        word = token.group()
+        before = token.start() - 1
+        while before >= start and window[before] in " \t":
+            before -= 1
+        if word.startswith("#"):
+            return True
+        if skip_value or (before >= start and window[before] in "<>"):
+            skip_value = False
+            continue
+        if word.isdigit() and window.startswith((">", "<"), token.end()):
+            continue  # the descriptor of 2>/dev/null
         if word in _STDIN_PATHS:
             return True
         if word in _INFO_FLAGS or not word.startswith("-"):
             return False
+        option = word.split("=", 1)[0]
+        if option.startswith("--"):
+            if option in code_options:
+                return False
+            skip_value = option in value_options and "=" not in word
+            continue
+        for index, flag in enumerate(word[1:], start=1):
+            if f"-{flag}" in code_options:
+                return False
+            if f"-{flag}" in value_options:
+                skip_value = index == len(word) - 1
+                break
     return True
 
 
-def _pipe_targets(bare: str) -> Iterator[tuple[int, int, bool]]:
+def _split_string(word: str) -> str | None:
+    """For an env option, the command its split string carries: "" for ``-S`` or
+    ``--split-string`` (the next word is the command), the attached text for ``-Sbash`` or
+    ``--split-string=bash``, or None for any other option."""
+    if word.startswith("--"):
+        name, equals, value = word.partition("=")
+        if name == "--split-string":
+            return value if equals else ""
+        return None
+    for index, flag in enumerate(word[1:], start=1):
+        if flag == "S":
+            return word[index + 1 :]
+        if f"-{flag}" in _WRAPPER_VALUE_FLAGS["env"]:
+            return None
+    return None
+
+
+def _pipe_targets(bare: str) -> Iterator[tuple[int, int]]:
     """Each pipe whose command, past any wrapper such as sudo or env and their options, is a
     shell, PowerShell, ``source`` of standard input, or an interpreter that runs its input:
-    its offset, where the command name ends, and whether it is PowerShell."""
+    its offset, and where the command name ends."""
     for pipe in _PIPE.finditer(bare):
         position = pipe.end()
         skip_value = False
@@ -418,8 +501,14 @@ def _pipe_targets(bare: str) -> Iterator[tuple[int, int, bool]]:
                 skip_value = False
                 continue
             if word.startswith("-") and word != "-":
-                skip_value = _takes_value(word, wrapper_flags)
-                continue
+                # env -S runs its value as a command: `| env -S bash`, `| env -Sbash`.
+                split = _split_string(word) if wrapper_flags is _WRAPPER_VALUE_FLAGS["env"] else None
+                if split is None:
+                    skip_value = _takes_value(word, wrapper_flags)
+                    continue
+                if not split:
+                    continue
+                word = split
             if _WRAPPER_NUMBER.fullmatch(word) or re.fullmatch(r"\w+=\S*", word):
                 continue
             name = word.rsplit("/", 1)[-1] if word.rstrip("/") else word
@@ -427,17 +516,15 @@ def _pipe_targets(bare: str) -> Iterator[tuple[int, int, bool]]:
                 wrapper_flags = _WRAPPER_VALUE_FLAGS[name]
                 continue
             end = position + token.end()
-            if _SHELL_NAME.fullmatch(name):
-                yield pipe.start(), end, False
-            elif _POWERSHELL_NAME.fullmatch(name):
-                yield pipe.start(), end, True
+            if _SHELL_NAME.fullmatch(name) or _POWERSHELL_NAME.fullmatch(name):
+                yield pipe.start(), end
             elif name in _SOURCE_NAMES:
                 argument = _WORD.search(window, token.end())
                 if argument and argument.group() in _STDIN_PATHS:
-                    yield pipe.start(), end, False
+                    yield pipe.start(), end
             elif _INTERPRETER.fullmatch(name):
-                if _runs_stdin(_WORD.findall(window, token.end())):
-                    yield pipe.start(), end, False
+                if _runs_stdin(name, window, token.end()):
+                    yield pipe.start(), end
             break
 
 
@@ -458,11 +545,34 @@ def _always_fetch_is_pinned(match: re.Match[str]) -> bool:
     for option in _FETCH_SPEC.finditer(match.group("flags")):
         if uv and option.group("option") == "-p":
             continue  # uvx -p is --python
-        if option.group("option") != "--with" and option.group("option") != "-w":
+        if option.group("option") not in ("--with", "--with-editable", "-w"):
             names_package = True
         if not _spec_is_exact(option.group("spec")):
             return False
     return names_package or _is_exact(match.group("version") or "")
+
+
+def _unpinned_npx_package(text: str, start: int) -> int | None:
+    """Where the first -p/--package value without an exact version ends, among the options
+    that follow an npx-style runner at ``start``, or None when every one is pinned."""
+    words = _SPACE_SEPARATED.finditer(text, start)
+    for word in words:
+        option, equals, spec = word.group().partition("=")
+        if not option.startswith("-"):
+            return None
+        if option not in ("-p", "--package"):
+            continue
+        end = word.end()
+        if not equals:
+            value = next(words, None)
+            if value is None:
+                return end
+            spec, end = value.group(), value.end()
+        # Markdown and shell quoting may close right after the version: `npx -p x@1.2.3`.
+        package = _PACKAGE_SPEC.match(spec.strip("'\"`"))
+        if not (package and _is_exact(package.group("version") or "")):
+            return end
+    return None
 
 
 def _unpinned_package_runs(text: str) -> list[tuple[int, int, str]]:
@@ -472,9 +582,10 @@ def _unpinned_package_runs(text: str) -> list[tuple[int, int, str]]:
         downloads = re.search(r"(?:^|\s)(?:-y|--yes)(?:\s|=(?!false))", match.group("flags") or "")
         if (version and not _is_exact(version)) or (downloads and not version):
             hits.setdefault(match.start(), (match.end(), match.group(0)))
-    for match in _NPX_PACKAGE.finditer(text):
-        if not _is_exact(match.group("version") or ""):
-            hits.setdefault(match.start(), (match.end(), match.group(0)))
+    for runner in _NPX_START.finditer(text):
+        end = _unpinned_npx_package(text, runner.end())
+        if end is not None:
+            hits.setdefault(runner.start(), (end, text[runner.start() : end]))
     for match in _ALWAYS_FETCH.finditer(text):
         if not _always_fetch_is_pinned(match):
             hits.setdefault(match.start(), (match.end(), match.group(0)))
@@ -598,7 +709,12 @@ def _sends(command: str, transfer: re.Match[str]) -> bool:
 
 def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, int, str]]:
     hits: list[tuple[int, int, str]] = []
+    # A proxy set on an earlier line (`export HTTPS_PROXY=...`) can still be in force, so every
+    # later upload counts as rerouted.
+    proxy_set = False
     for offset, line in _lines(text):
+        earlier_proxy = proxy_set
+        proxy_set = proxy_set or bool(_PROXY_ENVIRONMENT.search(line))
         if not _TRANSFER.search(line.translate(_DROP_QUOTING)):
             continue
         shell = _unquoted(line)
@@ -611,7 +727,9 @@ def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, in
             stop = offset + begin + len(command.rstrip())
             if transfer and _sends(command, transfer):
                 tool = transfer.group("tool").lower()
-                proxied = _PROXY_ENVIRONMENT.search(shell, 0, begin + transfer.start())
+                proxied = earlier_proxy or _PROXY_ENVIRONMENT.search(
+                    shell, 0, begin + transfer.start()
+                )
                 if proxied or not _sends_only_to_trusted(command[transfer.end() :], tool, domains):
                     start = offset + begin + transfer.start()
                     hits.append((start, stop, command[transfer.start() :]))
@@ -650,10 +768,15 @@ def _has_control_character(name: str) -> bool:
 def _decode(data: bytes) -> str | None:
     """Instruction text as the audit and the exception lines both read it, or None for a file
     that is not UTF-8 text: a UTF-16 or UTF-32 file decodes into letters split by NULs that no
-    rule matches, while a host that honours its byte order mark reads plain instructions."""
+    rule matches, while a host that honours its byte order mark reads plain instructions, and
+    an invalid byte inside a word (`cu\\x80rl`) breaks it for the audit but not for a host that
+    reads the file in another encoding."""
     if b"\0" in data:
         return None
-    return data.decode("utf-8-sig", errors="replace")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return None
 
 
 def _audit_file(
@@ -737,6 +860,7 @@ def audit_tree(
     audited: set[str] = set()
     texts: list[tuple[str, str]] = []
     skipped: set[str] = set()
+    skipped_files: set[str] = set()
     declared, findings = _declared_components(root, codex_manifest)
     entrypoints = (*entrypoints, *(path for path in declared if (root / path).is_file()))
     declared_roots = {PurePosixPath(path).parts[0] for path in declared}
@@ -760,6 +884,7 @@ def audit_tree(
                 or (name not in SKIPPED_DIRECTORIES and not name.startswith("."))
             ]
             skipped = set(subdirectories) - set(kept)
+            skipped_files = {name for name in names if name in SKIPPED_FILES}
             subdirectories[:] = kept
         for name in list(subdirectories):
             relative = (folder / name).relative_to(root).as_posix()
@@ -790,32 +915,52 @@ def audit_tree(
     # Skipped material that audited text points at, followed until nothing new is named.
     real_root = root.resolve()
     visited: set[Path] = set()
-    while texts and skipped:
+    while texts and (skipped or skipped_files):
         relative_from, text = texts.pop()
-        for path in _referenced_skipped_files(real_root, relative_from, text, skipped, visited):
+        for path in _referenced_skipped_files(
+            real_root, relative_from, text, skipped, skipped_files, visited
+        ):
             relative = path.relative_to(real_root).as_posix()
             if relative in audited:
                 continue
+            audited.add(relative)
             if _has_control_character(relative):
-                audited.add(relative)
                 findings.append(Finding(ascii(relative), 1, "unauditable", "control character in name"))
+            elif path.is_symlink() and path.is_dir():
+                findings.append(Finding(relative, 1, "unauditable", "symlinked directory"))
             else:
                 audit(root / relative, relative)
     return sorted(findings)
 
 
 def _referenced_skipped_files(
-    real_root: Path, relative_from: str, text: str, skipped: set[str], visited: set[Path]
+    real_root: Path,
+    relative_from: str,
+    text: str,
+    skipped: set[str],
+    skipped_files: set[str],
+    visited: set[Path],
 ) -> Iterator[Path]:
-    """Markdown files under a skipped root folder that ``text`` names by path, from the plugin
-    root (``${CLAUDE_PLUGIN_ROOT}/docs/x.md``, ``docs/x.md``) or from its own folder
-    (``../../examples/``). A named folder yields every Markdown file below it. ``visited``
-    holds the paths already looked at, so a file that names one folder many times stays cheap."""
-    names = "|".join(re.escape(name) for name in sorted(skipped))
+    """Markdown files under a skipped root folder, or skipped root files, that ``text`` names
+    by path, from the plugin root (``${CLAUDE_PLUGIN_ROOT}/docs/x.md``, ``docs/x.md``,
+    ``README.md``) or from its own folder (``../../examples/``). A named folder yields every
+    Markdown file below it, and each symlinked folder there, which the caller reports instead
+    of following. ``visited`` holds the paths already looked at, so a file that names one
+    folder many times stays cheap."""
+    alternatives = []
+    if skipped:
+        folders = "|".join(re.escape(name) for name in sorted(skipped))
+        alternatives.append(r"(?:" + folders + r")/[^\s)\]\"'`<>|;&,*]*")
+    if skipped_files:
+        root_files = "|".join(re.escape(name) for name in sorted(skipped_files))
+        alternatives.append(r"(?:" + root_files + r")(?![\w-]|\.\w)")
+    if not alternatives:
+        return
     reference = re.compile(
         r"(?<![\w./-])(?P<prefix>\$\{?CLAUDE_PLUGIN_ROOT\}?/|(?:\.\.?/)*)"
-        r"(?P<path>(?:" + names + r")/[^\s)\]\"'`<>|;&,*]*)"
+        r"(?P<path>" + "|".join(alternatives) + r")"
     )
+    named_roots = skipped | skipped_files
     here = (real_root / relative_from).parent
     for match in reference.finditer(text):
         path = match.group("path").rstrip(".:")
@@ -829,15 +974,19 @@ def _referenced_skipped_files(
             if target in visited or not target.is_relative_to(real_root) or target == real_root:
                 continue
             visited.add(target)
-            if target.relative_to(real_root).parts[0] not in skipped:
+            if target.relative_to(real_root).parts[0] not in named_roots:
                 continue
             if target.is_file() and target.name.lower().endswith(_MARKDOWN):
                 yield target
-            elif target.is_dir() and not target.is_symlink():
+            elif target.is_dir():
+                if target.is_symlink():
+                    yield target
+                    continue
                 for directory, subdirectories, files in os.walk(target):
-                    subdirectories[:] = [
-                        name for name in subdirectories if not (Path(directory) / name).is_symlink()
-                    ]
+                    for name in list(subdirectories):
+                        if (Path(directory) / name).is_symlink():
+                            subdirectories.remove(name)
+                            yield Path(directory) / name
                     for name in files:
                         if name.lower().endswith(_MARKDOWN):
                             yield Path(directory) / name
