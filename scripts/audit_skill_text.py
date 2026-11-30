@@ -253,7 +253,8 @@ _PROXY_ENVIRONMENT = re.compile(
 _ARGUMENT_TOKEN = re.compile(
     r"'[^'\n]*'|\"(?:\\.|[^\"\\\n])*\"|`[^`\n]*`?|\\.|\$[({A-Za-z_]|[^'\"`\\$]+|.", re.DOTALL
 )
-_DOUBLE_QUOTED_EXPANSION = re.compile(r"(?<!\\)(?:\$[({A-Za-z_]|`[^`]+`)")
+# Inside double quotes a backslash escapes the next character, so `\\$x` still expands.
+_DOUBLE_QUOTED_PART = re.compile(r"\\.|\$[({A-Za-z_]|`[^`]+`", re.DOTALL)
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
 
 
@@ -870,8 +871,13 @@ def _hidden_send(command: str) -> bool:
     if _SENDS_DATA[transfer.group("tool").lower()].search(probe, transfer.end()):
         return True
     # Expansions are read on the quoted text, where a single-quoted `$x` stays literal; only
-    # when the tool name itself was disguised, which no plain command does.
-    return not _TRANSFER.search(command) and _expands(command)
+    # when the tool name itself was disguised, which no plain command does. A plain `curl`
+    # later in the command (`cu"rl" -H "$K" x/curl`) is not the one that runs.
+    plain = _TRANSFER.search(command)
+    disguised = not plain or (
+        len(command[: plain.start()].translate(_DROP_QUOTING)) != transfer.start()
+    )
+    return disguised and _expands(command)
 
 
 def _expands(arguments: str) -> bool:
@@ -879,7 +885,7 @@ def _expands(arguments: str) -> bool:
     for token in _ARGUMENT_TOKEN.finditer(arguments):
         word = token.group()
         if word[0] == '"':
-            if _DOUBLE_QUOTED_EXPANSION.search(word):
+            if any(part.group()[0] != "\\" for part in _DOUBLE_QUOTED_PART.finditer(word)):
                 return True
         elif word[0] == "`":
             start = token.start()
@@ -935,11 +941,12 @@ def audit_text(
     findings: set[Finding] = set()
     checks: tuple[tuple[str, Callable[[str], list[tuple[int, int, str]]]], ...] = (
         ("guardrail-evasion", _guardrail_evasion),
-        # Only this rule reads a command split over lines as one; the others keep the lines.
-        ("pipe-to-shell", lambda body: _pipes_to_shell(_join_substitution_lines(body))),
+        # These two read a command split over lines as one; the others keep the lines.
+        ("pipe-to-shell", lambda body: _pipes_to_shell(joined)),
         ("unpinned-package-run", _unpinned_package_runs),
-        ("outbound-upload", lambda body: _outbound_uploads(body, trusted_domains)),
+        ("outbound-upload", lambda body: _outbound_uploads(joined, trusted_domains)),
     )
+    joined = _join_substitution_lines(logical)
     for rule, check in checks:
         for offset, end, snippet in check(logical):
             line = bisect_right(line_starts, offset)
