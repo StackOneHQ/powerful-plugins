@@ -58,7 +58,7 @@ checked.
 ## What it writes
 
 - TLA+ specs, `.cfg` files, checker output and the report, in a scratch directory outside the
-  repository (by default under `${TMPDIR:-/tmp}/tla-state-check/`).
+  repository: a fresh private directory made with `mktemp -d` under `${TMPDIR:-/tmp}`.
 
 ## What it never does
 

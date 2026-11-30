@@ -13,8 +13,7 @@ before production finds them.
 ## Goal
 
 A good run finds the few transitions that can actually go wrong and proves each one with a
-trace a reader can follow in the code. Every finding names the commit, `file:line`, the
-sequence of events, the property that breaks and a one-line fix. A weak run reports every
+trace a reader can follow in the code. A weak run reports every
 model counterexample as a bug, models the whole system in one spec that never finishes, or
 leaves out what it did not check.
 
@@ -40,10 +39,9 @@ Places implicit state machines hide:
 ## Boundaries
 
 - The user's instructions take precedence over this skill.
-- Safe to do without asking: read the repository, write specs, configs and checker output to a
-  scratch directory outside the repository (for example
-  `${TMPDIR:-/tmp}/tla-state-check/<repo>-<short-commit>/`), and run the pinned checker on those
-  files.
+- Safe to do without asking: read the repository, create a fresh private scratch directory
+  outside it with `mktemp -d "${TMPDIR:-/tmp}/tla-state-check.XXXXXX"`, write specs, configs and
+  checker output there, and run the pinned checker on those files.
 - Specs never go into the target repository: no new files, no commits. Ask before writing
   anywhere else.
 - Report only. Opening issues, fix branches or pull requests needs the user's explicit yes in
