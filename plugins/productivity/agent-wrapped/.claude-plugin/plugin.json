@@ -1,0 +1,22 @@
+{
+  "name": "agent-wrapped",
+  "description": "Turn a year of coding with Claude Code and Pi into a Spotify-Wrapped-style interactive HTML story deck and 2x PNG share cards, with big numbers, top 5s, drumroll reveals and real meme templates.",
+  "version": "1.0.0",
+  "author": {
+    "name": "StackOne",
+    "url": "https://github.com/StackOneHQ"
+  },
+  "homepage": "https://github.com/StackOneHQ/powerful-plugins",
+  "repository": "https://github.com/StackOneHQ/powerful-plugins",
+  "license": "MIT",
+  "keywords": [
+    "wrapped",
+    "recap",
+    "stats",
+    "analytics",
+    "pi",
+    "claude-code",
+    "memes",
+    "share-cards"
+  ]
+}

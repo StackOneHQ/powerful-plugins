@@ -2,7 +2,7 @@
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "powerful-plugins",
   "version": "1.0.0",
-  "description": "Plugins for Claude Code and OpenAI Codex, built by the StackOne team for anyone to use: design and data visualization, natural writing, code review loops, browser automation and recording, session reflection, spoken notifications, conversation export and Workday Flex Credit forecasting.",
+  "description": "Plugins for Claude Code and OpenAI Codex, built by the StackOne team for anyone to use: design and data visualization, natural writing, code review loops, TLA+ state machine checks, browser automation and recording, session reflection, spoken notifications, conversation export, an Obsidian work graph and Workday Flex Credit forecasting.",
   "owner": {
     "name": "StackOne",
     "url": "https://github.com/StackOneHQ"
@@ -11,6 +11,26 @@
     "pluginRoot": "./plugins"
   },
   "plugins": [
+    {
+      "name": "all-out",
+      "source": "./plugins/design/all-out",
+      "description": "Build the most ambitious version of a presentation, video, mockup, page or document: no creative direction, only the facts and hard constraints. On its own or as an extra variant next to a standard asset.",
+      "category": "design",
+      "tags": [
+        "design",
+        "presentation",
+        "video",
+        "mockup",
+        "creative",
+        "variant",
+        "prompting"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "StackOne",
+        "url": "https://github.com/StackOneHQ"
+      }
+    },
     {
       "name": "animation-studio",
       "source": "./plugins/design/animation-studio",
@@ -26,7 +46,7 @@
         "simulation",
         "svg"
       ],
-      "version": "1.4.0",
+      "version": "1.4.2",
       "author": {
         "name": "StackOne",
         "url": "https://github.com/StackOneHQ"
@@ -44,7 +64,7 @@
         "dashboards",
         "evidence"
       ],
-      "version": "1.4.0",
+      "version": "1.6.1",
       "author": {
         "name": "StackOne",
         "url": "https://github.com/StackOneHQ"
@@ -62,7 +82,7 @@
         "dashboards",
         "sparklines"
       ],
-      "version": "1.1.5",
+      "version": "1.1.7",
       "author": {
         "name": "StackOne",
         "url": "https://github.com/StackOneHQ"
@@ -100,7 +120,7 @@
         "llm-isms",
         "editing"
       ],
-      "version": "1.3.0",
+      "version": "1.3.2",
       "author": {
         "name": "StackOne",
         "url": "https://github.com/StackOneHQ"
@@ -118,7 +138,7 @@
         "screenshots",
         "automation"
       ],
-      "version": "1.3.0",
+      "version": "1.3.1",
       "author": {
         "name": "StackOne",
         "url": "https://github.com/StackOneHQ"
@@ -136,7 +156,7 @@
         "ai-slop",
         "audit"
       ],
-      "version": "1.0.0",
+      "version": "1.0.1",
       "author": {
         "name": "StackOne",
         "url": "https://github.com/StackOneHQ"
@@ -152,7 +172,7 @@
         "productivity",
         "pr-review"
       ],
-      "version": "2.0.0",
+      "version": "2.0.1",
       "author": {
         "name": "StackOne",
         "url": "https://github.com/StackOneHQ"
@@ -170,7 +190,7 @@
         "session-history",
         "repo-guidance"
       ],
-      "version": "1.1.0",
+      "version": "1.1.1",
       "author": {
         "name": "StackOne",
         "url": "https://github.com/StackOneHQ"
@@ -193,7 +213,7 @@
         "gemini",
         "code-scanning"
       ],
-      "version": "1.2.2",
+      "version": "1.2.3",
       "author": {
         "name": "StackOne",
         "url": "https://github.com/StackOneHQ"
@@ -211,7 +231,25 @@
         "playwright",
         "testing"
       ],
-      "version": "1.3.0",
+      "version": "1.3.1",
+      "author": {
+        "name": "StackOne",
+        "url": "https://github.com/StackOneHQ"
+      }
+    },
+    {
+      "name": "tla-state-check",
+      "source": "./plugins/engineering/tla-state-check",
+      "description": "Find the state machines a codebase never drew, model each in TLA+ outside the repo, model check them with everystate, and check every counterexample against the code before calling it a bug.",
+      "category": "engineering",
+      "tags": [
+        "tla-plus",
+        "model-checking",
+        "state-machine",
+        "concurrency",
+        "race-conditions"
+      ],
+      "version": "1.1.0",
       "author": {
         "name": "StackOne",
         "url": "https://github.com/StackOneHQ"
@@ -229,7 +267,7 @@
         "screenshot",
         "terminal"
       ],
-      "version": "1.2.2",
+      "version": "1.2.3",
       "author": {
         "name": "StackOne",
         "url": "https://github.com/StackOneHQ"
@@ -246,7 +284,47 @@
         "notifications",
         "voice"
       ],
-      "version": "1.1.1",
+      "version": "1.1.2",
+      "author": {
+        "name": "StackOne",
+        "url": "https://github.com/StackOneHQ"
+      }
+    },
+    {
+      "name": "turn-vault",
+      "source": "./plugins/productivity/turn-vault",
+      "description": "Turn completed coding tasks, past session transcripts and worked tickets into a backlinked Obsidian work graph.",
+      "category": "productivity",
+      "tags": [
+        "obsidian",
+        "knowledge-graph",
+        "backlinks",
+        "tickets",
+        "hooks",
+        "journal"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Cameron Carlin",
+        "url": "https://github.com/CameronCarlin"
+      }
+    },
+    {
+      "name": "agent-wrapped",
+      "source": "./plugins/productivity/agent-wrapped",
+      "description": "Turn a year of coding with Claude Code and Pi into a Spotify-Wrapped-style interactive HTML story deck and 2x PNG share cards, with big numbers, top 5s, drumroll reveals and real meme templates.",
+      "category": "productivity",
+      "tags": [
+        "wrapped",
+        "recap",
+        "stats",
+        "analytics",
+        "pi",
+        "claude-code",
+        "memes",
+        "share-cards"
+      ],
+      "version": "1.0.0",
       "author": {
         "name": "StackOne",
         "url": "https://github.com/StackOneHQ"
@@ -267,7 +345,7 @@
         "finance",
         "budgeting"
       ],
-      "version": "1.0.1",
+      "version": "1.0.2",
       "author": {
         "name": "StackOne",
         "url": "https://github.com/StackOneHQ"

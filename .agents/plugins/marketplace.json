@@ -5,6 +5,18 @@
   },
   "plugins": [
     {
+      "name": "all-out",
+      "source": {
+        "source": "local",
+        "path": "./plugins/design/all-out"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Design"
+    },
+    {
       "name": "animation-studio",
       "source": {
         "source": "local",
@@ -137,6 +149,18 @@
       "category": "Engineering"
     },
     {
+      "name": "tla-state-check",
+      "source": {
+        "source": "local",
+        "path": "./plugins/engineering/tla-state-check"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Engineering"
+    },
+    {
       "name": "cc-print",
       "source": {
         "source": "local",
@@ -153,6 +177,30 @@
       "source": {
         "source": "local",
         "path": "./plugins/productivity/say-hooks"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "turn-vault",
+      "source": {
+        "source": "local",
+        "path": "./plugins/productivity/turn-vault"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "agent-wrapped",
+      "source": {
+        "source": "local",
+        "path": "./plugins/productivity/agent-wrapped"
       },
       "policy": {
         "installation": "AVAILABLE",
