@@ -224,19 +224,28 @@ _CASE_WORD = re.compile(r"(?:case|esac)(?![\w-])")
 _FENCE = re.compile(r"^[ \t]*(?:```|~~~)", re.MULTILINE)
 _INDENTED_CODE = re.compile(r"(?: {4}|\t)")
 _FENCE_MARK = re.compile(r"[ \t]*(`{3,}|~{3,})[ \t]*(.*)")
+_PROSE_LABEL = re.compile(r"(?:markdown|md|mdx|text|txt|plain|plaintext)\b", re.IGNORECASE)
+# What may come before a downloader that starts a command: a prompt, wrappers, assignments.
+_COMMAND_START = re.compile(
+    r"\s*(?:\$\s+)?(?:(?:sudo|env|command|exec|nohup|time)\s+|[A-Za-z_]\w*=\S*\s+)*"
+)
+# A single-quoted payload another shell parses again, where its expansions run.
+_REPARSED_PAYLOAD = re.compile(r"(?:\b(?:ba|z|k|da|fi)?sh|\bsu)\s+(?:-\S+\s+)*-\w*c\s*$|\beval\s*$")
 
 
-def _code_lines(text: str) -> Iterator[tuple[int, str, bool, bool]]:
-    """Each line of ``text`` with its offset, whether it is a fence line and whether it is code:
-    inside a fenced block, whatever its label (a `text` fence still shows a command to run), or
-    indented as Markdown code. A fence closes only on its own marker, at least as long and
-    with no label, so a fence shown inside the block does not end it."""
-    opener = ""  # the marker of the open fence, empty outside one
+def _code_lines(text: str) -> Iterator[tuple[int, str, bool, str]]:
+    """Each line of ``text`` with its offset, whether it is a fence line, and how it reads:
+    ``"shell"`` in a fenced block with no label or a shell label, ``"mixed"`` in a fence
+    labelled as prose (a `text` fence can still show a command) or on an indented line, and
+    ``""`` in prose. A fence closes only on its own marker, at least as long and with no
+    label, so a fence shown inside the block does not end it."""
+    opener, kind = "", ""  # the marker of the open fence, empty outside one
     for offset, line in _lines(text):
         mark = _FENCE_MARK.match(line)
         if mark and not opener:
             opener = mark.group(1)
-            yield offset, line, True, False
+            kind = "mixed" if _PROSE_LABEL.match(mark.group(2)) else "shell"
+            yield offset, line, True, ""
         elif (
             mark
             and mark.group(1)[0] == opener[0]
@@ -244,9 +253,11 @@ def _code_lines(text: str) -> Iterator[tuple[int, str, bool, bool]]:
             and not mark.group(2).strip()
         ):
             opener = ""
-            yield offset, line, True, False
+            yield offset, line, True, ""
+        elif opener:
+            yield offset, line, False, kind
         else:
-            yield offset, line, False, bool(opener or _INDENTED_CODE.match(line))
+            yield offset, line, False, "mixed" if _INDENTED_CODE.match(line) else ""
 _TRANSFER = re.compile(r"\b(?P<tool>curl|wget)\b", re.IGNORECASE)
 _COMMAND_BREAK = re.compile(r"&&|\|[|&]?|;")
 # Case-sensitive: curl's -f and -D download, its -F and -d upload. A short upload flag may end a
@@ -923,12 +934,14 @@ def _hidden_send(command: str, shell: Callable[[int], bool]) -> bool:
         return False
     # Only the disguised command's own arguments: `x=$(cu"rl" url)` opens with an expansion.
     # They keep the quote they sit in: in `bash -c "cu'rl' x/'$T'"` the `'` are literal.
-    # A single-quoted payload is parsed again by the shell it is given to (`bash -c '...'`),
-    # where its expansions do run.
+    # A single-quoted payload stays literal (`printf '... $T'`) unless another shell parses
+    # it again (`bash -c '...'`, `eval '...'`), where its expansions do run.
+    start = _quoted_offset(command, transfer.start())
     cut = _quoted_offset(command, transfer.end())
     _, quote = _scan_shell(command, 0, cut, "", [])
-    shell_at = shell(_quoted_offset(command, transfer.start()))
-    return _expands(('"' if quote == '"' else "") + command[cut:], shell_at)
+    if quote == "'" and _REPARSED_PAYLOAD.search(command, 0, command.rfind("'", 0, start)):
+        quote = ""
+    return _expands(quote + command[cut:], shell(start))
 
 
 def _quoted_offset(command: str, kept: int) -> int:
@@ -971,10 +984,13 @@ def _sends(command: str, transfer: re.Match[str], shell: bool) -> bool:
     )
 
 
-def _code_at(line: str, code: bool, begin: int, at: int) -> bool:
-    """Whether offset ``at`` of the command starting at ``begin`` of ``line`` reads as shell:
-    a code line, unless it sits in inline code (`curl x`. See `y`)."""
-    return code and line.count("`", 0, begin + at) % 2 == 0
+def _code_at(command: str, kind: str, at: int) -> bool:
+    """Whether the downloader at offset ``at`` of ``command`` reads as shell (see
+    ``_code_lines``): in a mixed block only when it starts the command, so prose such as
+    "Run curl x with the `--verbose` option" stays prose."""
+    if kind == "mixed":
+        return _COMMAND_START.fullmatch(command, 0, at) is not None
+    return kind == "shell"
 
 
 def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, int, str]]:
@@ -994,7 +1010,7 @@ def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, in
             command = line[begin:end]
             transfer = _TRANSFER.search(command)
             stop = offset + begin + len(command.rstrip())
-            code_at = partial(_code_at, line, code, begin)
+            code_at = partial(_code_at, command, code)
             if transfer and _sends(command, transfer, code_at(transfer.start())):
                 tool = transfer.group("tool").lower()
                 proxied = proxy_at < offset + begin + transfer.start()
