@@ -481,16 +481,24 @@ def _scan_shell(
     stack: list[str],
     stop: int = -1,
     comments: list[int] | None = None,
+    backticks: bool = False,
 ) -> tuple[int, str]:
     """Walk ``text[start:end]`` as shell, tracking quotes and ``$(``/``<(`` nesting in
     ``stack`` (the quote each substitution interrupted). Returns the offset just past the
     ``)`` that brings the nesting down to ``stop`` (-1 when none does) and the quote state.
-    A ``)`` inside quotes or a comment does not close: ``$(printf ')'``. Each comment's
-    ``#`` goes in ``comments``."""
+    A ``)`` inside quotes, a comment or (with ``backticks``) a backtick pair does not close:
+    ``$(printf ')'``. Each comment's ``#`` goes in ``comments``."""
     index = start
     while index < end:
         char = text[index]
-        if quote == "'":
+        if quote.endswith("`"):
+            if char == "\\":
+                index += 1
+            elif char == "`":
+                quote = quote[:-1]
+        elif char == "`" and backticks and quote in ("", '"'):
+            quote += "`"  # a substitution's quotes are its own: `` "`printf ")"`" ``
+        elif quote == "'":
             if char == "'":
                 quote = ""
         elif quote == "$'":
@@ -1058,7 +1066,7 @@ def _own_arguments(
             stop = close.end() - 1
     if nested:
         # A `$(` or subshell around it ends them at its `)`: `` $(wget a) curl -d @f b ``.
-        paren, _ = _scan_shell(line, end, stop, quote, [""], stop=0)
+        paren, _ = _scan_shell(line, end, stop, quote, [""], stop=0, backticks=code)
         if paren >= 0:
             stop = min(stop, paren - 1)
     # Only once nothing ended them earlier, since a later downloader would be read past
