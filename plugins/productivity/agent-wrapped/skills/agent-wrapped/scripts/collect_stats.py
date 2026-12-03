@@ -23,6 +23,13 @@ def parse_ts(s):
         return None
 
 
+def from_epoch_ms(ms):
+    try:
+        return dt.datetime.fromtimestamp(ms / 1000).astimezone() if isinstance(ms, (int, float)) else None
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 def proj_name(cwd):
     return os.path.basename((cwd or "").rstrip("/")) or "unknown"
 
@@ -90,8 +97,10 @@ def collect_claude(claude_dir, year_str):
                 continue
             t = d.get("type"); sid = d.get("sessionId")
             if t == "cost-state":
-                when = parse_ts(d.get("timestamp", ""))
-                if when and str(when.year) == year_str:
+                # cost-state lines carry startTime (epoch ms), not timestamp. Keep a record we
+                # cannot date rather than drop the whole year's cost.
+                when = parse_ts(d.get("timestamp", "")) or from_epoch_ms(d.get("startTime"))
+                if when is None or str(when.year) == year_str:
                     cost[sid] = d
                 continue
             if t == "ai-title":

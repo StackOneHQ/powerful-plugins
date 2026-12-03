@@ -296,6 +296,9 @@ class CollectStatsTests(unittest.TestCase):
                  "timestamp": ts}
                 for i, ts in enumerate(["2025-12-31T12:30:00Z", "2026-12-31T12:30:00Z"])
             ]
+            # real cost-state lines have startTime (epoch ms) and no timestamp
+            records.append({"type": "cost-state", "sessionId": "s", "totalCostUSD": 2.5,
+                            "totalLinesAdded": 7, "startTime": 1772366400000})  # 2026-03-01
             (proj / "s.jsonl").write_text("\n".join(json.dumps(r) for r in records) + "\n")
             out = Path(home, "agent.json")
             env = {**os.environ, "HOME": home, "TZ": "Pacific/Kiritimati"}  # UTC+14
@@ -306,6 +309,17 @@ class CollectStatsTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             data = json.loads(out.read_text())
         self.assertEqual(data["claude"]["totals"]["tool_calls"], 1)  # the 2025 UTC call is 2026 locally
+        self.assertEqual(data["claude"]["totals"]["lines_added"], 7)
+
+    def test_token_prefix_only_counts_at_word_start(self) -> None:
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            import detect_sources
+        finally:
+            sys.path.remove(str(SCRIPTS))
+        for ok in ("task-manager", "freshdesk-mcp", "helpdesk-tools"):
+            self.assertTrue(detect_sources.plausible_name(ok), ok)
+        self.assertFalse(detect_sources.plausible_name("sk-abc"))
 
 
 if __name__ == "__main__":
