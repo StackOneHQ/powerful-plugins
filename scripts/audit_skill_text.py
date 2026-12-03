@@ -880,7 +880,7 @@ def _unquoted(line: str) -> str:
     """
     out: list[str] = []
     quote = ""
-    escaped = False
+    escaped = ansi = False
     for index, char in enumerate(line):
         if escaped and not quote:
             out.append("_")
@@ -892,12 +892,14 @@ def _unquoted(line: str) -> str:
             out.append("_")
             if escaped:
                 escaped = False
-            elif char == "\\" and quote == '"':
+            elif char == "\\" and (quote == '"' or ansi):
                 escaped = True
             elif char == quote:
                 quote = ""
         elif char in "'\"":
             quote = char
+            # `$'...'` takes backslash escapes: `$'don\\'t'` is one word.
+            ansi = char == "'" and line[index - 1 : index] == "$"
             out.append("_")
         elif char == "#" and (index == 0 or line[index - 1].isspace()):
             break
@@ -1036,6 +1038,7 @@ def _own_arguments(
     prose apostrophes are not quotes."""
     line = context.command
     inside, quote = context.at(end)
+    nested = bool(context.stack)
     stop = limit
     if code and inside:
         close = _UNESCAPED_BACKTICK.match(line, end, limit)
@@ -1047,6 +1050,11 @@ def _own_arguments(
         close = _UNESCAPED_BACKTICK.match(line, limit)
         if close:
             stop = close.end()
+    if nested:
+        # A `$(` or subshell around it ends them at its `)`: `` $(wget a) curl -d @f b ``.
+        paren, _ = _scan_shell(line, end, stop, quote, [""], stop=0)
+        if paren >= 0:
+            stop = min(stop, paren - 1)
     written = line[end:stop]
     forms = [written]
     if code and inside:
