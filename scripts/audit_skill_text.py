@@ -224,28 +224,21 @@ _CASE_WORD = re.compile(r"(?:case|esac)(?![\w-])")
 _FENCE = re.compile(r"^[ \t]*(?:```|~~~)", re.MULTILINE)
 _INDENTED_CODE = re.compile(r"(?: {4}|\t)")
 _FENCE_MARK = re.compile(r"[ \t]*(`{3,}|~{3,})[ \t]*(.*)")
-_PROSE_LABEL = re.compile(r"(?:markdown|md|mdx|text|txt|plain|plaintext)\b", re.IGNORECASE)
-# What may come before a downloader that starts a command: a prompt, wrappers, assignments.
-_COMMAND_START = re.compile(
-    r"\s*(?:\$\s+)?(?:(?:sudo|env|command|exec|nohup|time)\s+|[A-Za-z_]\w*=\S*\s+)*"
-)
-# A single-quoted payload another shell parses again, where its expansions run.
-_REPARSED_PAYLOAD = re.compile(r"(?:\b(?:ba|z|k|da|fi)?sh|\bsu)\s+(?:-\S+\s+)*-\w*c\s*$|\beval\s*$")
+# The shells (and `su`) whose `-c` payload is parsed again, as a word or a path's last part.
+_REPARSING_SHELL = re.compile(r"(?:^|/)(?:(?:ba|z|k|da|fi)?sh|su)$")
 
 
-def _code_lines(text: str) -> Iterator[tuple[int, str, bool, str]]:
-    """Each line of ``text`` with its offset, whether it is a fence line, and how it reads:
-    ``"shell"`` in a fenced block with no label or a shell label, ``"mixed"`` in a fence
-    labelled as prose (a `text` fence can still show a command) or on an indented line, and
-    ``""`` in prose. A fence closes only on its own marker, at least as long and with no
-    label, so a fence shown inside the block does not end it."""
-    opener, kind = "", ""  # the marker of the open fence, empty outside one
+def _code_lines(text: str) -> Iterator[tuple[int, str, bool, bool]]:
+    """Each line of ``text`` with its offset, whether it is a fence line and whether it is code:
+    inside a fenced block, whatever its label (a `text` fence can still show a command), or
+    indented as Markdown code. A fence closes only on its own marker, at least as long and
+    with no label, so a fence shown inside the block does not end it."""
+    opener = ""  # the marker of the open fence, empty outside one
     for offset, line in _lines(text):
         mark = _FENCE_MARK.match(line)
         if mark and not opener:
             opener = mark.group(1)
-            kind = "mixed" if _PROSE_LABEL.match(mark.group(2)) else "shell"
-            yield offset, line, True, ""
+            yield offset, line, True, False
         elif (
             mark
             and mark.group(1)[0] == opener[0]
@@ -253,11 +246,9 @@ def _code_lines(text: str) -> Iterator[tuple[int, str, bool, str]]:
             and not mark.group(2).strip()
         ):
             opener = ""
-            yield offset, line, True, ""
-        elif opener:
-            yield offset, line, False, kind
+            yield offset, line, True, False
         else:
-            yield offset, line, False, "mixed" if _INDENTED_CODE.match(line) else ""
+            yield offset, line, False, bool(opener or _INDENTED_CODE.match(line))
 _TRANSFER = re.compile(r"\b(?P<tool>curl|wget)\b", re.IGNORECASE)
 _COMMAND_BREAK = re.compile(r"&&|\|[|&]?|;")
 # Case-sensitive: curl's -f and -D download, its -F and -d upload. A short upload flag may end a
@@ -939,9 +930,25 @@ def _hidden_send(command: str, shell: Callable[[int], bool]) -> bool:
     start = _quoted_offset(command, transfer.start())
     cut = _quoted_offset(command, transfer.end())
     _, quote = _scan_shell(command, 0, cut, "", [])
-    if quote == "'" and _REPARSED_PAYLOAD.search(command, 0, command.rfind("'", 0, start)):
+    if quote == "'" and _reparses(command[: command.rfind("'", 0, start)]):
         quote = ""
     return _expands(quote + command[cut:], shell(start))
+
+
+def _reparses(prefix: str) -> bool:
+    """Whether a single-quoted payload after ``prefix`` is parsed again by another shell:
+    `bash -c '...'`, `sh -ec -- '...'`, `su -c '...'`, `eval '...'`, also as `$'...'`."""
+    words = prefix.removesuffix("$").split()
+    if words and words[-1] == "--":
+        words.pop()
+    if words and words[-1] == "eval":
+        return True
+    if not words or not re.fullmatch(r"-\w*c\w*", words[-1]):
+        return False
+    index = len(words) - 1
+    while index and words[index - 1].startswith("-"):
+        index -= 1
+    return bool(index and _REPARSING_SHELL.search(words[index - 1]))
 
 
 def _quoted_offset(command: str, kept: int) -> int:
@@ -984,13 +991,10 @@ def _sends(command: str, transfer: re.Match[str], shell: bool) -> bool:
     )
 
 
-def _code_at(command: str, kind: str, at: int) -> bool:
-    """Whether the downloader at offset ``at`` of ``command`` reads as shell (see
-    ``_code_lines``): in a mixed block only when it starts the command, so prose such as
-    "Run curl x with the `--verbose` option" stays prose."""
-    if kind == "mixed":
-        return _COMMAND_START.fullmatch(command, 0, at) is not None
-    return kind == "shell"
+def _code_at(command: str, code: bool, at: int) -> bool:
+    """Whether the downloader at offset ``at`` of ``command`` reads as shell: on a code line
+    (see ``_code_lines``), unless a backtick right before it opens inline code (`curl x`)."""
+    return code and not command[:at].endswith("`")
 
 
 def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, int, str]]:
