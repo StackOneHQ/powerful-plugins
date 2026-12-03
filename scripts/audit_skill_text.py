@@ -873,10 +873,8 @@ def _parse_sends_only_to_trusted(arguments: str, tool: str, domains: tuple[str, 
     )
 
 
-def _unquoted(line: str, backticks: bool = False) -> str:
+def _unquoted(line: str) -> str:
     """``line`` up to any shell comment, with quoted and escaped text blanked, offsets unchanged.
-    With ``backticks`` a backtick substitution is blanked too, so a `;` inside one does not
-    split the command (on a code line; in prose a backtick is inline code).
 
     One pass: a regex over attacker text with many unterminated quotes backtracks.
     """
@@ -894,11 +892,11 @@ def _unquoted(line: str, backticks: bool = False) -> str:
             out.append("_")
             if escaped:
                 escaped = False
-            elif char == "\\" and quote != "'":
+            elif char == "\\" and quote == '"':
                 escaped = True
             elif char == quote:
                 quote = ""
-        elif char in "'\"" or (backticks and char == "`"):
+        elif char in "'\"":
             quote = char
             out.append("_")
         elif char == "#" and (index == 0 or line[index - 1].isspace()):
@@ -908,7 +906,7 @@ def _unquoted(line: str, backticks: bool = False) -> str:
     return "".join(out)
 
 
-def _hidden_send(command: str, code: bool) -> bool:
+def _hidden_send(command: str, code: bool, context: _Context, begin: int) -> bool:
     """Whether one command sends data once the shell drops its quoting (`cu"rl" -d`,
     `curl -\\d`): hiding a send that way is not a form any destination can excuse."""
     probe = command.translate(_DROP_QUOTING)
@@ -927,8 +925,8 @@ def _hidden_send(command: str, code: bool) -> bool:
     # They keep a double quote they sit in: in `bash -c "cu'rl' x/'$T'"` the `'` are literal.
     # A single-quoted one is read as parsed again (`bash -c '...'`, `eval -- $'...'`): no
     # plain text needs a disguised name, so no shell or wrapper list decides it.
-    cut = _quoted_offset(command, transfer.end())
-    readings, _ = _own_arguments(_Context(command), cut, code)
+    cut = begin + _quoted_offset(command, transfer.end())
+    readings, _ = _own_arguments(context, cut, begin + len(command), code)
     return any(_expands(reading, code) for reading in readings)
 
 
@@ -965,25 +963,25 @@ def _expands(arguments: str, shell: bool) -> bool:
     return False
 
 
-def _first_send(command: str, code: bool) -> re.Match[str] | None:
-    """The first downloader in ``command`` that sends data. A later one is read only past a
-    substitution that ended the one before it (`` x=`curl a` curl -H "$T" b ``); otherwise the
-    first one's arguments already hold it."""
-    context = _Context(command)
-    position = 0
-    while transfer := _TRANSFER.search(command, position):
+def _first_send(context: _Context, begin: int, end: int, code: bool) -> re.Match[str] | None:
+    """The first downloader in the command at ``line[begin:end]`` that sends data. A later one
+    is read only past a substitution that ended the one before it
+    (`` x=`curl a` curl -H "$T" b ``); otherwise the first one's arguments already hold it."""
+    position = begin
+    while transfer := _TRANSFER.search(context.command, position, end):
         sends = _SENDS_DATA[transfer.group("tool").lower()]
-        readings, stop = _own_arguments(context, transfer.end(), code)
+        readings, stop = _own_arguments(context, transfer.end(), end, code)
         if any(sends.search(reading) or _expands(reading, code) for reading in readings):
             return transfer
-        if stop == len(command):
+        if stop == end:
             return None
         position = stop + 1
     return None
 
 
 class _Context:
-    """Walks one command as shell, once, for every downloader in it: whether an offset sits in
+    """Walks one line as shell, once, for every downloader on it, at offsets that only grow:
+    whether an offset sits in
     a backtick substitution, and the quote it sits in. A backtick opens a substitution unless
     single-quoted, and inside one the first unescaped backtick closes it, quotes or not."""
 
@@ -1028,22 +1026,26 @@ class _Context:
 _BACKTICK_ESCAPE = re.compile(r"\\([\\`$\"])")
 
 
-def _own_arguments(context: _Context, end: int, code: bool) -> tuple[tuple[str, ...], int]:
-    """Readings of the arguments of the downloader that ends at ``end``, and where they stop.
+def _own_arguments(
+    context: _Context, end: int, limit: int, code: bool
+) -> tuple[tuple[str, ...], int]:
+    """Readings of the arguments of the downloader that ends at ``end``, in the command that
+    ends at ``limit``, and where they stop. The command split does not see backticks, so the
+    scan runs over the whole line: a `;` in `` x=`a; b` curl `` does not start one inside.
     On a code line a backtick substitution around it ends them at its closing backtick, and
     they are read both as written and with the level of escaping it drops (`\\`cat f\\`` runs
     `cat`; in double quotes `\\"` loses its backslash too). When it starts
     inside a quote, they are read both as a command parsed again (`bash -c '...'`) and in that
     quote, where `'...'$TOKEN'...'` is filled in by the outer shell; a single quote only on a
     code line, since prose apostrophes are not quotes."""
-    command = context.command
+    line = context.command
     inside, quote = context.at(end)
-    stop = len(command)
+    stop = limit
     if code and inside:
-        close = _UNESCAPED_BACKTICK.match(command, end)
+        close = _UNESCAPED_BACKTICK.match(line, end, limit)
         if close:
             stop = close.end() - 1
-    written = command[end:stop]
+    written = line[end:stop]
     forms = [written]
     if code and inside:
         forms.append(_BACKTICK_ESCAPE.sub(r"\1", written))
@@ -1061,21 +1063,23 @@ def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, in
     for offset, line, _, code in _code_lines(text):
         if not _TRANSFER.search(line.translate(_DROP_QUOTING)):
             continue
-        shell = _unquoted(line, backticks=code)
+        shell = _unquoted(line)
         breaks = list(_COMMAND_BREAK.finditer(shell))
         begins = [0, *(found.end() for found in breaks)]
         ends = [*(found.start() for found in breaks), len(shell)]
+        # One walk of the line for each check, so every command reads the substitutions and
+        # quotes the split cut through; offsets only grow within each.
+        sending, hiding = _Context(line), _Context(line)
         for begin, end in zip(begins, ends, strict=True):
             command = line[begin:end]
-            transfer = _first_send(command, code)
+            transfer = _first_send(sending, begin, end, code)
             stop = offset + begin + len(command.rstrip())
             if transfer:
                 tool = transfer.group("tool").lower()
-                proxied = proxy_at < offset + begin + transfer.start()
-                if proxied or not _sends_only_to_trusted(command[transfer.end() :], tool, domains):
-                    start = offset + begin + transfer.start()
-                    hits.append((start, stop, command[transfer.start() :]))
-            elif _hidden_send(command, code):
+                proxied = proxy_at < offset + transfer.start()
+                if proxied or not _sends_only_to_trusted(line[transfer.end() : end], tool, domains):
+                    hits.append((offset + transfer.start(), stop, line[transfer.start() : end]))
+            elif _hidden_send(command, code, hiding, begin):
                 start = len(command) - len(command.lstrip())
                 hits.append((offset + begin + start, stop, command.strip()))
     return hits
