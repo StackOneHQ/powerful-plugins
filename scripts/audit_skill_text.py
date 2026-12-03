@@ -865,6 +865,8 @@ def _nests_send(arguments: str, code: bool) -> bool:
             body, found = probe, revealed  # quoting kept `'$x'` literal; here it hid a name
         for number, transfer in enumerate(found, 1):
             own = body[transfer.end() : found[number].start() if number < len(found) else len(body)]
+            split = _COMMAND_BREAK.search(_unquoted(own))
+            own = own[: split.start()] if split else own  # `| jq --arg n "$N"` is not curl's
             sends = _SENDS_DATA[transfer.group("tool").lower()]
             if sends.search(own.translate(_DROP_QUOTING)) or _expands(own, code):
                 return True
