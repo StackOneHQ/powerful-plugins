@@ -17,7 +17,7 @@ import sys
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
@@ -223,22 +223,30 @@ _UNESCAPED_BACKTICK = re.compile(r"(?:\\.|[^\\`])*`")
 _CASE_WORD = re.compile(r"(?:case|esac)(?![\w-])")
 _FENCE = re.compile(r"^[ \t]*(?:```|~~~)", re.MULTILINE)
 _INDENTED_CODE = re.compile(r"(?: {4}|\t)")
-# A fence that holds prose, not commands: its inline code is Markdown, not substitutions.
-_PROSE_FENCE = re.compile(
-    r"[ \t]*(?:```|~~~)[ \t]*(?:markdown|md|mdx|text|txt|plain|plaintext)\b", re.IGNORECASE
-)
+_FENCE_MARK = re.compile(r"[ \t]*(`{3,}|~{3,})[ \t]*(.*)")
 
 
 def _code_lines(text: str) -> Iterator[tuple[int, str, bool, bool]]:
-    """Each line of ``text`` with its offset, whether it is a fence line and whether it reads
-    as shell code: inside a fenced block other than a prose one, or indented as Markdown code."""
-    code_fence: bool | None = None  # None outside a fence
+    """Each line of ``text`` with its offset, whether it is a fence line and whether it is code:
+    inside a fenced block, whatever its label (a `text` fence still shows a command to run), or
+    indented as Markdown code. A fence closes only on its own marker, at least as long and
+    with no label, so a fence shown inside the block does not end it."""
+    opener = ""  # the marker of the open fence, empty outside one
     for offset, line in _lines(text):
-        if _FENCE.match(line):
-            code_fence = not _PROSE_FENCE.match(line) if code_fence is None else None
+        mark = _FENCE_MARK.match(line)
+        if mark and not opener:
+            opener = mark.group(1)
+            yield offset, line, True, False
+        elif (
+            mark
+            and mark.group(1)[0] == opener[0]
+            and len(mark.group(1)) >= len(opener)
+            and not mark.group(2).strip()
+        ):
+            opener = ""
             yield offset, line, True, False
         else:
-            yield offset, line, False, bool(code_fence or _INDENTED_CODE.match(line))
+            yield offset, line, False, bool(opener or _INDENTED_CODE.match(line))
 _TRANSFER = re.compile(r"\b(?P<tool>curl|wget)\b", re.IGNORECASE)
 _COMMAND_BREAK = re.compile(r"&&|\|[|&]?|;")
 # Case-sensitive: curl's -f and -D download, its -F and -d upload. A short upload flag may end a
@@ -264,9 +272,10 @@ _PROXY_ENVIRONMENT = re.compile(
 )
 # Any value the shell fills in can carry local data out in the request, in a header, a
 # credential or the URL: `-H 'Bearer '"$TOKEN"`, `--url="https://x/$(cat f)"`, `x/?k=$KEY`.
-# Single-quoted text stays literal; a `$` before a digit is usually a price. An unquoted
-# backtick pair counts only right after a URL or option character: elsewhere in Markdown it
-# is inline code, and the backtick that closes the code around `curl x` ends the command.
+# Single-quoted text stays literal; a `$` before a digit is usually a price. On a code line an
+# unquoted backtick pair is a substitution, unless the `curl` itself sits in inline code. In
+# prose it counts only right after a URL or option character: elsewhere it is inline code,
+# and the backtick that closes the code around `curl x` ends the command.
 _ARGUMENT_TOKEN = re.compile(
     r"'[^'\n]*'|\"(?:\\.|[^\"\\\n])*\"|`[^`\n]*`?|\\.|\$[({A-Za-z_]|[^'\"`\\$]+|.", re.DOTALL
 )
@@ -897,7 +906,7 @@ def _unquoted(line: str) -> str:
     return "".join(out)
 
 
-def _hidden_send(command: str, shell: bool) -> bool:
+def _hidden_send(command: str, shell: Callable[[int], bool]) -> bool:
     """Whether one command sends data once the shell drops its quoting (`cu"rl" -d`,
     `curl -\\d`): hiding a send that way is not a form any destination can excuse."""
     probe = command.translate(_DROP_QUOTING)
@@ -914,9 +923,12 @@ def _hidden_send(command: str, shell: bool) -> bool:
         return False
     # Only the disguised command's own arguments: `x=$(cu"rl" url)` opens with an expansion.
     # They keep the quote they sit in: in `bash -c "cu'rl' x/'$T'"` the `'` are literal.
+    # A single-quoted payload is parsed again by the shell it is given to (`bash -c '...'`),
+    # where its expansions do run.
     cut = _quoted_offset(command, transfer.end())
     _, quote = _scan_shell(command, 0, cut, "", [])
-    return _expands(quote + command[cut:], shell)
+    shell_at = shell(_quoted_offset(command, transfer.start()))
+    return _expands(('"' if quote == '"' else "") + command[cut:], shell_at)
 
 
 def _quoted_offset(command: str, kept: int) -> int:
@@ -959,6 +971,12 @@ def _sends(command: str, transfer: re.Match[str], shell: bool) -> bool:
     )
 
 
+def _code_at(line: str, code: bool, begin: int, at: int) -> bool:
+    """Whether offset ``at`` of the command starting at ``begin`` of ``line`` reads as shell:
+    a code line, unless it sits in inline code (`curl x`. See `y`)."""
+    return code and line.count("`", 0, begin + at) % 2 == 0
+
+
 def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, int, str]]:
     hits: list[tuple[int, int, str]] = []
     # Only the first assignment matters: every request after it is rerouted. One search keeps
@@ -976,13 +994,14 @@ def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, in
             command = line[begin:end]
             transfer = _TRANSFER.search(command)
             stop = offset + begin + len(command.rstrip())
-            if transfer and _sends(command, transfer, code):
+            code_at = partial(_code_at, line, code, begin)
+            if transfer and _sends(command, transfer, code_at(transfer.start())):
                 tool = transfer.group("tool").lower()
                 proxied = proxy_at < offset + begin + transfer.start()
                 if proxied or not _sends_only_to_trusted(command[transfer.end() :], tool, domains):
                     start = offset + begin + transfer.start()
                     hits.append((start, stop, command[transfer.start() :]))
-            elif _hidden_send(command, code):
+            elif _hidden_send(command, code_at):
                 start = len(command) - len(command.lstrip())
                 hits.append((offset + begin + start, stop, command.strip()))
     return hits
