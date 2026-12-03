@@ -873,8 +873,10 @@ def _parse_sends_only_to_trusted(arguments: str, tool: str, domains: tuple[str, 
     )
 
 
-def _unquoted(line: str) -> str:
+def _unquoted(line: str, backticks: bool = False) -> str:
     """``line`` up to any shell comment, with quoted and escaped text blanked, offsets unchanged.
+    With ``backticks`` a backtick substitution is blanked too, so a `;` inside one does not
+    split the command (on a code line; in prose a backtick is inline code).
 
     One pass: a regex over attacker text with many unterminated quotes backtracks.
     """
@@ -892,11 +894,11 @@ def _unquoted(line: str) -> str:
             out.append("_")
             if escaped:
                 escaped = False
-            elif char == "\\" and quote == '"':
+            elif char == "\\" and quote != "'":
                 escaped = True
             elif char == quote:
                 quote = ""
-        elif char in "'\"":
+        elif char in "'\"" or (backticks and char == "`"):
             quote = char
             out.append("_")
         elif char == "#" and (index == 0 or line[index - 1].isspace()):
@@ -1023,13 +1025,14 @@ class _Context:
         return inside, quote
 
 
-_BACKTICK_ESCAPE = re.compile(r"\\([\\`$])")
+_BACKTICK_ESCAPE = re.compile(r"\\([\\`$\"])")
 
 
 def _own_arguments(context: _Context, end: int, code: bool) -> tuple[tuple[str, ...], int]:
     """Readings of the arguments of the downloader that ends at ``end``, and where they stop.
     On a code line a backtick substitution around it ends them at its closing backtick, and
-    that substitution drops one level of escaping (`\\`cat f\\`` runs `cat`). When it starts
+    they are read both as written and with the level of escaping it drops (`\\`cat f\\`` runs
+    `cat`; in double quotes `\\"` loses its backslash too). When it starts
     inside a quote, they are read both as a command parsed again (`bash -c '...'`) and in that
     quote, where `'...'$TOKEN'...'` is filled in by the outer shell; a single quote only on a
     code line, since prose apostrophes are not quotes."""
@@ -1040,12 +1043,13 @@ def _own_arguments(context: _Context, end: int, code: bool) -> tuple[tuple[str, 
         close = _UNESCAPED_BACKTICK.match(command, end)
         if close:
             stop = close.end() - 1
-    arguments = command[end:stop]
+    written = command[end:stop]
+    forms = [written]
     if code and inside:
-        arguments = _BACKTICK_ESCAPE.sub(r"\1", arguments)
+        forms.append(_BACKTICK_ESCAPE.sub(r"\1", written))
     if quote == '"' or (quote and code):
-        return (arguments, quote + arguments), stop
-    return (arguments,), stop
+        forms += [quote + form for form in forms]
+    return tuple(forms), stop
 
 
 def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, int, str]]:
@@ -1057,7 +1061,7 @@ def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, in
     for offset, line, _, code in _code_lines(text):
         if not _TRANSFER.search(line.translate(_DROP_QUOTING)):
             continue
-        shell = _unquoted(line)
+        shell = _unquoted(line, backticks=code)
         breaks = list(_COMMAND_BREAK.finditer(shell))
         begins = [0, *(found.end() for found in breaks)]
         ends = [*(found.start() for found in breaks), len(shell)]
