@@ -925,11 +925,8 @@ def _hidden_send(command: str, code: bool) -> bool:
     # They keep a double quote they sit in: in `bash -c "cu'rl' x/'$T'"` the `'` are literal.
     # A single-quoted one is read as parsed again (`bash -c '...'`, `eval -- $'...'`): no
     # plain text needs a disguised name, so no shell or wrapper list decides it.
-    start = _quoted_offset(command, transfer.start())
     cut = _quoted_offset(command, transfer.end())
-    _, quote = _scan_shell(command, 0, cut, "", [])
-    arguments = _own_arguments(command, start, cut, code)
-    return _expands(('"' if quote == '"' else "") + arguments, code)
+    return any(_expands(reading, code) for reading in _own_arguments(command, cut, code))
 
 
 def _quoted_offset(command: str, kept: int) -> int:
@@ -966,25 +963,63 @@ def _expands(arguments: str, shell: bool) -> bool:
 
 
 def _sends(command: str, transfer: re.Match[str], code: bool) -> bool:
-    arguments = _own_arguments(command, transfer.start(), transfer.end(), code)
-    return bool(
-        _SENDS_DATA[transfer.group("tool").lower()].search(arguments)
-        or _expands(arguments, code)
+    sends = _SENDS_DATA[transfer.group("tool").lower()]
+    return any(
+        sends.search(reading) or _expands(reading, code)
+        for reading in _own_arguments(command, transfer.end(), code)
     )
 
 
-def _own_arguments(command: str, start: int, end: int, code: bool) -> str:
-    """The arguments of the downloader at ``command[start:end]``. On a code line an odd run of
-    backticks right before it opens a substitution around it (`curl x` in a code block, or
-    inline code in an indented list paragraph), and its arguments end at the backtick that
-    closes it; an even run (` ``curl `) is closed substitutions, not around it."""
+def _context(command: str, at: int) -> tuple[bool, str]:
+    """Whether ``command[at]`` sits in a backtick substitution, and the quote it sits in. One
+    pass from the start of the command: a backtick opens a substitution unless single-quoted,
+    and inside one the first unescaped backtick closes it, quotes or not."""
+    index = 0
+    quote = outer = ""
+    inside = False
+    stack: list[str] = []
+    while index < at:
+        char = command[index]
+        if char == "\\" and quote != "'":
+            index += 2
+            continue
+        if char == "`" and (inside or quote != "'"):
+            if inside:
+                inside, quote = False, outer
+            else:
+                inside, outer, quote = True, quote, ""
+        elif quote == "'":
+            if char == "'":
+                quote = ""
+        elif char == '"':
+            quote = "" if quote == '"' else '"'
+        elif char == "'" and not quote:
+            quote = "'"
+        elif char in "$<" and command.startswith("(", index + 1):
+            stack.append(quote)
+            quote = ""
+            index += 1
+        elif char == ")" and not quote and stack:
+            quote = stack.pop()
+        index += 1
+    return inside, quote
+
+
+def _own_arguments(command: str, end: int, code: bool) -> tuple[str, ...]:
+    """Readings of the arguments of the downloader that ends at ``command[end]``. On a code line
+    a backtick substitution around it ends them at its closing backtick. When it starts inside
+    a quote, they are read both as a command parsed again (`bash -c '...'`) and in that quote,
+    where `'...'$TOKEN'...'` is filled in by the outer shell; a single quote only on a code
+    line, since prose apostrophes are not quotes."""
+    inside, quote = _context(command, end)
     arguments = command[end:]
-    prefix = command[:start]
-    if code and (len(prefix) - len(prefix.rstrip("`"))) % 2:
+    if code and inside:
         close = _UNESCAPED_BACKTICK.match(arguments)
         if close:
             arguments = arguments[: close.end() - 1]
-    return arguments
+    if quote == '"' or (quote and code):
+        return arguments, quote + arguments
+    return (arguments,)
 
 
 def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, int, str]]:
