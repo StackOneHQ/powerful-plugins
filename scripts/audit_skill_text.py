@@ -1036,16 +1036,10 @@ _BACKTICK_ESCAPE = re.compile(r"\\([\\`$\"])")
 def _own_arguments(
     context: _Context, end: int, limit: int, code: bool
 ) -> tuple[tuple[str, ...], int]:
-    """Readings of the arguments of the downloader that ends at ``end``, in the command that
-    ends at ``limit``, and where they stop. The command split does not see backticks, so the
-    scan runs over the whole line: a `;` in `` x=`a; b` curl `` does not start one inside, and
-    one in a substitution among the arguments does not end them.
-    On a code line a backtick substitution around it ends them at its closing backtick, and
-    they are read both as written and with the level of escaping it drops (`\\`cat f\\`` runs
-    `cat`; in double quotes `\\"` loses its backslash too). When it starts
-    inside a quote, they are read both as a command parsed again (`bash -c '...'`) and in that
-    quote, where `'...'$TOKEN'...'` is filled in by the outer shell; a single quote only on a
-    code line, since prose apostrophes are not quotes."""
+    """Readings of the arguments of the downloader ending at ``end`` in the command ending at
+    ``limit``, and where they stop. Inside a quote they are also read in that quote, where the
+    outer shell fills in `'...'$TOKEN'...'`; a single quote counts only on a code line, since
+    prose apostrophes are not quotes."""
     line = context.command
     inside, quote = context.at(end)
     stop = limit
@@ -1062,6 +1056,7 @@ def _own_arguments(
     written = line[end:stop]
     forms = [written]
     if code and inside:
+        # The substitution drops one level of escaping before it runs: `\`cat f\``.
         forms.append(_BACKTICK_ESCAPE.sub(r"\1", written))
     if quote == '"' or (quote and code):
         forms += [quote + form for form in forms]
@@ -1218,13 +1213,10 @@ def audit_tree(
     entrypoints: tuple[str, ...] = (),
     codex_manifest: bool = False,
 ) -> list[Finding]:
-    """Findings for every Markdown file of one plugin source root the agent can be told to read,
-    and for each named entrypoint even where the root-level skips would pass over it.
-
-    A symlinked file is audited at its target, wherever that sits inside the root; a symlinked
-    directory, a link that leaves the root, or a name with a control character (which could
-    forge a CI log command) is reported as unauditable.
-    """
+    """Findings for every Markdown file of one plugin root the agent can be told to read, and
+    for each named entrypoint the root-level skips would pass over. A symlinked file is read at
+    its target inside the root; a symlinked folder, a link out of the root, or a name with a
+    control character (it could forge a CI log command) is unauditable."""
     audited: set[str] = set()
     texts: list[tuple[str, str]] = []
     skipped: set[str] = set()
