@@ -24,8 +24,9 @@ Search messages from the user in `<YEAR>`. Compute: messages_sent, top_channels 
 public channels only: text trimmed to 200, channel, date, reaction total), top_emojis_used,
 top_emojis_received, top_words, counts of lgtm / lol / sorry / thanks / "quick question",
 longest_message_chars, funny_quotes (max 6, public work banter only).
-If the user named a quotes or banter channel in the quiz, read its `<YEAR>` history and count
-posts that quote or mention them: features_count, features (date, poster first name, quote
+If the user named a quotes or banter channel in the quiz, use it only when the connector shows it
+is a public channel; otherwise skip it and say why. For a public channel, read its `<YEAR>`
+history and count posts that quote or mention them: features_count, features (date, poster first name, quote
 trimmed to 220, reactions) sorted by reactions, top_poster_about_user.
 
 ## tickets (Linear, Jira, Asana, ClickUp, GitHub Issues)
@@ -80,6 +81,6 @@ Opt-in only, and counts only: sent this year, busiest hour, reply streaks, "per 
 count. No subjects, bodies or recipients.
 
 ## Local agent history
-Run `scripts/collect_stats.py --year <YEAR> --out <work>/agent.json` for Claude Code and Pi
+Run `python3 "$S/collect_stats.py" --year <YEAR> --out "$WORK/agent.json"` for Claude Code and Pi
 usage: prompts, tokens, top tools, skills, peak hour and prompting style. It reads local files
 only and never copies prompt text wholesale.

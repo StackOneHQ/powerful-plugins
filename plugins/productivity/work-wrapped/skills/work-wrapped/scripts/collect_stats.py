@@ -86,7 +86,10 @@ def collect_claude(claude_dir, year_str):
                 continue
             t = d.get("type"); sid = d.get("sessionId")
             if t == "cost-state":
-                cost[sid] = d; continue
+                when = parse_ts(d.get("timestamp", ""))
+                if when and str(when.year) == year_str:
+                    cost[sid] = d
+                continue
             if t == "ai-title":
                 titles[sid] = d.get("aiTitle"); continue
             if t not in ("user", "assistant"):

@@ -38,8 +38,14 @@ is connected right now:
 
 ```bash
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/work-wrapped.XXXXXX")   # mode 700, new every run
-python3 scripts/detect_sources.py --year <YEAR> --out "$WORK/sources.json"
+S="${CLAUDE_PLUGIN_ROOT}/skills/work-wrapped/scripts"       # the bundled scripts
+python3 "$S/detect_sources.py" --year <YEAR> --out "$WORK/sources.json"
 ```
+
+Always run the bundled scripts by absolute path (`$S` above). If `CLAUDE_PLUGIN_ROOT` is not
+set, set `S` to the absolute path of the `scripts/` folder next to this `SKILL.md`. Never run
+`scripts/...` relative to the current directory: the user's repository could hold a file with
+the same name.
 
 It reports MCP server names by category (chat, tickets, code, calendar, meetings, docs, crm,
 support, design, hris, email) with how often each was used this year, and whether `gh` or `glab`
@@ -65,8 +71,10 @@ and the shared arc otherwise, and the company name from their tools.
 
 ## 3. Collect
 
-Briefs per category are in `references/sources.md`. Run `scripts/collect_stats.py --year <YEAR>
---out "$WORK/agent.json"` for local agent history. When three or more sources need
+Briefs per category are in `references/sources.md`. Run `python3 "$S/collect_stats.py" --year <YEAR>
+--out "$WORK/agent.json"` for local agent history. It holds short prompt snippets and project
+names: use its counts freely, but treat its text like a DM and quote nothing a colleague or
+customer could recognise. When three or more sources need
 paging through large APIs, run one background subagent per source in parallel, each writing
 one compact JSON file to the work folder and returning a summary under 200 words. Give each
 the read-only and untrusted-input rules above verbatim. With fewer sources, do it inline.
@@ -80,7 +88,7 @@ to their colour if given. Title: "<First name>'s <Company> Wrapped <YEAR>".
 ## 5. Build
 
 ```bash
-python3 scripts/build.py "$WORK/slides.json" "$WORK/wrapped-<YEAR>.html" [--logo path/to/logo.svg] [--logo-dark path/to/logo-white.svg]
+python3 "$S/build.py" "$WORK/slides.json" "$WORK/wrapped-<YEAR>.html" [--logo path/to/logo.svg] [--logo-dark path/to/logo-white.svg]
 ```
 
 If the build refuses because a field looks sensitive or invalid (chart values must be numbers,
@@ -88,7 +96,7 @@ strings stay under 2,000 characters), rewrite that field and build again.
 For share images (needs local Chrome or Chromium):
 
 ```bash
-python3 scripts/export_cards.py "$WORK/slides.json" "$WORK/cards" --slides 3:01-meetings,12:02-summary
+python3 "$S/export_cards.py" "$WORK/slides.json" "$WORK/cards" --slides 3:01-meetings,12:02-summary
 ```
 
 Open the HTML if the user is on a desktop. Reply with the output path and three short bullets

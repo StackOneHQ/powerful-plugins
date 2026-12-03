@@ -167,6 +167,8 @@ def main():
         "by_category": dict(sorted(by_cat.items())),
         "clis": {c: bool(shutil.which(c)) for c in ("gh", "glab")},
         "note": "Names only. 'unknown' servers may be gateways that expose many apps: list their tools to see.",
+        "usage_note": "calls_this_year counts Claude Code transcripts only; Codex usage is not measured, so a "
+                      "Codex-only server shows 0 even when used.",
     }
     text = json.dumps(out, indent=1)
     if a.out == "-":

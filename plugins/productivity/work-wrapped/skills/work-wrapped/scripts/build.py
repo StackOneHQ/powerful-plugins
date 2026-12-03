@@ -140,6 +140,35 @@ def render(tpl, data, extra_css=""):
     return out.replace("</style>", "</style>" + extra_css, 1) if extra_css else out
 
 
+# Only fields the template renders reach the HTML, so stray notes or raw tool output in
+# slides.json never end up readable in the page source.
+TOP_KEYS = ("title", "brand", "slides", "themeOffset")
+SLIDE_KEYS = {
+    "type", "theme", "kicker", "joke", "duration", "title", "sub", "value", "prefix", "suffix", "label",
+    "items", "setup", "reveal", "labels", "values", "highlight", "axis", "quote", "meta", "name",
+    "monogram", "tagline", "traits", "template", "texts", "fontScale", "posts", "left", "right",
+    "stats", "top", "footer",
+}
+NESTED_KEYS = {"name", "value", "note", "text", "meta", "label", "title", "items"}
+
+
+def _prune(v):
+    if isinstance(v, dict):
+        return {k: _prune(x) for k, x in v.items() if k in NESTED_KEYS}
+    if isinstance(v, list):
+        return [_prune(x) for x in v]
+    return v
+
+
+def project(data):
+    out = {k: data[k] for k in TOP_KEYS if k in data}
+    slides = out.get("slides")
+    if isinstance(slides, list):
+        out["slides"] = [{k: _prune(v) for k, v in s.items() if k in SLIDE_KEYS} if isinstance(s, dict) else s
+                         for s in slides]
+    return out
+
+
 def load_checked(src):
     with open(src, encoding="utf-8") as f:
         data = json.load(f)
@@ -151,7 +180,7 @@ def load_checked(src):
     if hits:
         lines = "\n".join(f"  {p}: looks like {k}" for p, k in hits)
         sys.exit(f"refusing to build: {len(hits)} field(s) look sensitive or invalid. Rewrite or remove them:\n{lines}")
-    return data
+    return project(data)
 
 
 def main():

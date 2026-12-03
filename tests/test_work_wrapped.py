@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "plugins" / "productivity" / "work-wrapped" / "skills" / "work-wrapped" / "scripts"
-FAKE_SECRET = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+LOOKALIKE = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
 
 
 def _deck(**extra: object) -> dict[str, object]:
@@ -56,13 +56,13 @@ class WorkWrappedBuildTests(unittest.TestCase):
         deck = _deck()
         slides = deck["slides"]
         assert isinstance(slides, list)
-        slides.append({"type": "quote", "quote": f"use {FAKE_SECRET}", "meta": "sam@acme.example"})
+        slides.append({"type": "quote", "quote": f"use {LOOKALIKE}", "meta": "sam@acme.example"})
         result, html = self._build(deck)
         self.assertNotEqual(result.returncode, 0)
         self.assertIsNone(html)
         self.assertIn("slides[3].quote", result.stderr)
         self.assertIn("slides[3].meta", result.stderr)
-        self.assertNotIn(FAKE_SECRET, result.stderr + result.stdout)
+        self.assertNotIn(LOOKALIKE, result.stderr + result.stdout)
         self.assertNotIn("sam@acme.example", result.stderr + result.stdout)
 
     def test_rejects_logo_that_is_not_an_image(self) -> None:
@@ -87,18 +87,31 @@ class WorkWrappedBuildTests(unittest.TestCase):
         self.assertIn("slides[0].values: looks like non-numeric chart data", result.stderr)
 
     def test_scans_underscore_fields_and_keys_and_drops_input_assets(self) -> None:
-        deck = _deck(_note=f"use {FAKE_SECRET}")
-        deck[FAKE_SECRET] = "x"
+        deck = _deck(_note=f"use {LOOKALIKE}")
+        deck[LOOKALIKE] = "x"
         result, html = self._build(deck)
         self.assertNotEqual(result.returncode, 0)
         self.assertIsNone(html)
         self.assertIn("_note", result.stderr)
         self.assertIn("<key>", result.stderr)
-        self.assertNotIn(FAKE_SECRET, result.stderr + result.stdout)
+        self.assertNotIn(LOOKALIKE, result.stderr + result.stdout)
         result, html = self._build(_deck(_assets={"logo": "javascript:alert(1)"}))
         self.assertEqual(result.returncode, 0, result.stderr)
         assert html is not None
         self.assertNotIn("javascript:alert", html)
+
+    def test_only_rendered_fields_reach_the_html(self) -> None:
+        deck = _deck(raw_tool_output="private-notes-top", themeOffset=2)
+        slides = deck["slides"]
+        assert isinstance(slides, list)
+        slides.append({"type": "top5", "title": "t", "debug": "private-notes-slide",
+                       "items": [{"name": "a", "value": 1, "source": "private-notes-item"}]})
+        result, html = self._build(deck)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        assert html is not None
+        self.assertNotIn("private-notes", html)
+        self.assertIn('"themeOffset": 2', html)
+        self.assertIn('"name": "a"', html)
 
     def test_long_strings_are_refused_quickly(self) -> None:
         start = time.monotonic()
@@ -113,22 +126,22 @@ class DetectSourcesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             config = {
                 "mcpServers": {
-                    "slack": {"command": "npx", "env": {"SLACK_TOKEN": FAKE_SECRET}},
-                    "acme-gateway": {"url": f"https://gw.example/mcp?token={FAKE_SECRET}"},
+                    "slack": {"command": "npx", "env": {"SLACK_TOKEN": LOOKALIKE}},
+                    "acme-gateway": {"url": f"https://gw.example/mcp?token={LOOKALIKE}"},
                 },
-                "projects": {"/home/sam/private-project": {"mcpServers": {"linear": {"headers": {"Authorization": FAKE_SECRET}}}}},
+                "projects": {"/home/sam/private-project": {"mcpServers": {"linear": {"headers": {"Authorization": LOOKALIKE}}}}},
             }
             Path(home, ".claude.json").write_text(json.dumps(config))
             codex = Path(home, ".codex")
             codex.mkdir()
-            (codex / "config.toml").write_text(f'[mcp_servers.google-calendar]\ncommand = "x"\nenv = {{ KEY = "{FAKE_SECRET}" }}\n')
+            (codex / "config.toml").write_text(f'[mcp_servers.google-calendar]\ncommand = "x"\nenv = {{ KEY = "{LOOKALIKE}" }}\n')
             env = {**os.environ, "HOME": home}
             result = subprocess.run(
                 [sys.executable, str(SCRIPTS / "detect_sources.py"), "--year", "2026"],
                 capture_output=True, text=True, env=env, cwd=home,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn(FAKE_SECRET, result.stdout)
+        self.assertNotIn(LOOKALIKE, result.stdout)
         self.assertNotIn("private-project", result.stdout)
         cats = json.loads(result.stdout)["by_category"]
         self.assertEqual([s["name"] for s in cats["chat"]], ["slack"])
@@ -142,7 +155,7 @@ class DetectSourcesTests(unittest.TestCase):
             codex.mkdir()
             (codex / "config.toml").write_text(
                 '[mcp_servers.notion]\ncommand = "x"\nenv = { NOTE = """\n'
-                f'[mcp_servers.{FAKE_SECRET}]\n[mcp_servers.leaky]\n"""' + " }\n"
+                f'[mcp_servers.{LOOKALIKE}]\n[mcp_servers.leaky]\n"""' + " }\n"
             )
             env = {**os.environ, "HOME": home}
             result = subprocess.run(
@@ -150,7 +163,7 @@ class DetectSourcesTests(unittest.TestCase):
                 capture_output=True, text=True, env=env, cwd=home,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn(FAKE_SECRET, result.stdout)
+        self.assertNotIn(LOOKALIKE, result.stdout)
         self.assertNotIn("leaky", result.stdout)
         self.assertIn('"notion"', result.stdout)
 
