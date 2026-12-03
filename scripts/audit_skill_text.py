@@ -926,7 +926,8 @@ def _hidden_send(command: str, code: bool) -> bool:
     # A single-quoted one is read as parsed again (`bash -c '...'`, `eval -- $'...'`): no
     # plain text needs a disguised name, so no shell or wrapper list decides it.
     cut = _quoted_offset(command, transfer.end())
-    return any(_expands(reading, code) for reading in _own_arguments(command, cut, code))
+    readings, _ = _own_arguments(_Context(command), cut, code)
+    return any(_expands(reading, code) for reading in readings)
 
 
 def _quoted_offset(command: str, kept: int) -> int:
@@ -962,64 +963,89 @@ def _expands(arguments: str, shell: bool) -> bool:
     return False
 
 
-def _sends(command: str, transfer: re.Match[str], code: bool) -> bool:
-    sends = _SENDS_DATA[transfer.group("tool").lower()]
-    return any(
-        sends.search(reading) or _expands(reading, code)
-        for reading in _own_arguments(command, transfer.end(), code)
-    )
+def _first_send(command: str, code: bool) -> re.Match[str] | None:
+    """The first downloader in ``command`` that sends data. A later one is read only past a
+    substitution that ended the one before it (`` x=`curl a` curl -H "$T" b ``); otherwise the
+    first one's arguments already hold it."""
+    context = _Context(command)
+    position = 0
+    while transfer := _TRANSFER.search(command, position):
+        sends = _SENDS_DATA[transfer.group("tool").lower()]
+        readings, stop = _own_arguments(context, transfer.end(), code)
+        if any(sends.search(reading) or _expands(reading, code) for reading in readings):
+            return transfer
+        if stop == len(command):
+            return None
+        position = stop + 1
+    return None
 
 
-def _context(command: str, at: int) -> tuple[bool, str]:
-    """Whether ``command[at]`` sits in a backtick substitution, and the quote it sits in. One
-    pass from the start of the command: a backtick opens a substitution unless single-quoted,
-    and inside one the first unescaped backtick closes it, quotes or not."""
-    index = 0
-    quote = outer = ""
-    inside = False
-    stack: list[str] = []
-    while index < at:
-        char = command[index]
-        if char == "\\" and quote != "'":
-            index += 2
-            continue
-        if char == "`" and (inside or quote != "'"):
-            if inside:
-                inside, quote = False, outer
-            else:
-                inside, outer, quote = True, quote, ""
-        elif quote == "'":
-            if char == "'":
+class _Context:
+    """Walks one command as shell, once, for every downloader in it: whether an offset sits in
+    a backtick substitution, and the quote it sits in. A backtick opens a substitution unless
+    single-quoted, and inside one the first unescaped backtick closes it, quotes or not."""
+
+    def __init__(self, command: str) -> None:
+        self.command = command
+        self.index = 0
+        self.quote = self.outer = ""
+        self.inside = False
+        self.stack: list[str] = []
+
+    def at(self, offset: int) -> tuple[bool, str]:
+        command = self.command
+        index, quote, inside = self.index, self.quote, self.inside
+        while index < offset:
+            char = command[index]
+            if char == "\\" and quote != "'":
+                index += 2
+                continue
+            if char == "`" and (inside or quote != "'"):
+                if inside:
+                    inside, quote = False, self.outer
+                else:
+                    inside, self.outer, quote = True, quote, ""
+            elif quote == "'":
+                if char == "'":
+                    quote = ""
+            elif char == '"':
+                quote = "" if quote == '"' else '"'
+            elif char == "'" and not quote:
+                quote = "'"
+            elif char in "$<" and command.startswith("(", index + 1):
+                self.stack.append(quote)
                 quote = ""
-        elif char == '"':
-            quote = "" if quote == '"' else '"'
-        elif char == "'" and not quote:
-            quote = "'"
-        elif char in "$<" and command.startswith("(", index + 1):
-            stack.append(quote)
-            quote = ""
+                index += 1
+            elif char == ")" and not quote and self.stack:
+                quote = self.stack.pop()
             index += 1
-        elif char == ")" and not quote and stack:
-            quote = stack.pop()
-        index += 1
-    return inside, quote
+        self.index, self.quote, self.inside = index, quote, inside
+        return inside, quote
 
 
-def _own_arguments(command: str, end: int, code: bool) -> tuple[str, ...]:
-    """Readings of the arguments of the downloader that ends at ``command[end]``. On a code line
-    a backtick substitution around it ends them at its closing backtick. When it starts inside
-    a quote, they are read both as a command parsed again (`bash -c '...'`) and in that quote,
-    where `'...'$TOKEN'...'` is filled in by the outer shell; a single quote only on a code
-    line, since prose apostrophes are not quotes."""
-    inside, quote = _context(command, end)
-    arguments = command[end:]
+_BACKTICK_ESCAPE = re.compile(r"\\([\\`$])")
+
+
+def _own_arguments(context: _Context, end: int, code: bool) -> tuple[tuple[str, ...], int]:
+    """Readings of the arguments of the downloader that ends at ``end``, and where they stop.
+    On a code line a backtick substitution around it ends them at its closing backtick, and
+    that substitution drops one level of escaping (`\\`cat f\\`` runs `cat`). When it starts
+    inside a quote, they are read both as a command parsed again (`bash -c '...'`) and in that
+    quote, where `'...'$TOKEN'...'` is filled in by the outer shell; a single quote only on a
+    code line, since prose apostrophes are not quotes."""
+    command = context.command
+    inside, quote = context.at(end)
+    stop = len(command)
     if code and inside:
-        close = _UNESCAPED_BACKTICK.match(arguments)
+        close = _UNESCAPED_BACKTICK.match(command, end)
         if close:
-            arguments = arguments[: close.end() - 1]
+            stop = close.end() - 1
+    arguments = command[end:stop]
+    if code and inside:
+        arguments = _BACKTICK_ESCAPE.sub(r"\1", arguments)
     if quote == '"' or (quote and code):
-        return arguments, quote + arguments
-    return (arguments,)
+        return (arguments, quote + arguments), stop
+    return (arguments,), stop
 
 
 def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, int, str]]:
@@ -1037,9 +1063,9 @@ def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, in
         ends = [*(found.start() for found in breaks), len(shell)]
         for begin, end in zip(begins, ends, strict=True):
             command = line[begin:end]
-            transfer = _TRANSFER.search(command)
+            transfer = _first_send(command, code)
             stop = offset + begin + len(command.rstrip())
-            if transfer and _sends(command, transfer, code):
+            if transfer:
                 tool = transfer.group("tool").lower()
                 proxied = proxy_at < offset + begin + transfer.start()
                 if proxied or not _sends_only_to_trusted(command[transfer.end() :], tool, domains):
