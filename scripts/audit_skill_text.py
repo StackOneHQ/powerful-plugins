@@ -530,7 +530,14 @@ def _scan_shell(
                 quote = stack.pop()
                 if len(stack) == stop:
                     return index + 1, quote
-        elif breaks and char in ";|&" and not quote and len(stack) == stop + 1:
+        elif (
+            breaks
+            and char in ";|&"
+            and not quote
+            and len(stack) == stop + 1
+            and text[index - 1 : index] not in ("<", ">")  # `2>&1`, `<&3`, `>|f`
+            and not (char == "&" and text.startswith(">", index + 1))  # `&>f`
+        ):
             return index + 1, quote
         elif not quote and stack and _CASE_WORD.match(text, index) and (
             index == start or text[index - 1] in " \t\n;&|("
