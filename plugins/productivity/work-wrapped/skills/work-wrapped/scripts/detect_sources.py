@@ -102,14 +102,33 @@ def names_from_codex(path, add):
         add(name, "codex")
 
 
+def tool_names(record):
+    """Yield the names of tool calls in one transcript record, never their arguments."""
+    msg = record.get("message") if isinstance(record, dict) else None
+    content = msg.get("content") if isinstance(msg, dict) else None
+    for block in content if isinstance(content, list) else []:
+        if isinstance(block, dict) and block.get("type") == "tool_use" and isinstance(block.get("name"), str):
+            yield block["name"]
+
+
 def usage_counts(claude_dir, year):
     counts = collections.Counter()
     for f in glob.glob(os.path.join(claude_dir, "projects", "**", "*.jsonl"), recursive=True):
         try:
             with open(f, encoding="utf-8", errors="ignore") as fh:
                 for line in fh:
-                    if '"tool_use"' in line and f'"{year}-' in line[:4000]:
-                        counts.update(NAME_RX.findall(line))
+                    if '"tool_use"' not in line:
+                        continue
+                    try:
+                        record = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(record, dict) or not str(record.get("timestamp", "")).startswith(f"{year}-"):
+                        continue
+                    for name in tool_names(record):
+                        m = NAME_RX.match(name)
+                        if m:
+                            counts[m.group(1)] += 1
         except OSError:
             continue
     return counts

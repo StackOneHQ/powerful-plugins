@@ -154,6 +154,33 @@ class DetectSourcesTests(unittest.TestCase):
         self.assertNotIn("leaky", result.stdout)
         self.assertIn('"notion"', result.stdout)
 
+    def test_counts_only_tool_call_names_in_the_year(self) -> None:
+        def rec(ts: str, name: str, query: str = "") -> str:
+            block = {"type": "tool_use", "name": name, "input": {"query": query}}
+            return json.dumps({"timestamp": ts, "message": {"content": [block]}})
+
+        with tempfile.TemporaryDirectory() as home:
+            proj = Path(home, ".claude", "projects", "p")
+            proj.mkdir(parents=True)
+            (proj / "s.jsonl").write_text("\n".join([
+                rec("2026-03-01T10:00:00Z", "mcp__slack__search", "mcp__jira__search"),
+                rec("2026-03-02T10:00:00Z", "mcp__slack__search"),
+                rec("2025-12-31T10:00:00Z", "mcp__notion__search"),
+                '{"type": "tool_use", broken',
+                "[1, 2]",
+            ]) + "\n")
+            env = {**os.environ, "HOME": home}
+            result = subprocess.run(
+                [sys.executable, str(SCRIPTS / "detect_sources.py"), "--year", "2026"],
+                capture_output=True, text=True, env=env, cwd=home,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout)
+        names = {s["name"]: s for cat in out["by_category"].values() for s in cat}
+        self.assertEqual(names["slack"]["calls_this_year"], 2)
+        self.assertNotIn("jira", names)
+        self.assertNotIn("notion", names)
+
 
 if __name__ == "__main__":
     unittest.main()

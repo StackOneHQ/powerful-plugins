@@ -72,7 +72,8 @@ def main():
             idx = int(idx_s) - 1
             if idx < 0 or idx >= len(slides):
                 sys.exit(f"slide index {idx_s} out of range (1..{len(slides)})")
-            single = {"title": "Wrapped card", "brand": data["brand"], "slides": [slides[idx]]}
+            # themeOffset keeps the colour the slide has in the full deck when it has no explicit theme
+            single = {"title": "Wrapped card", "brand": data["brand"], "themeOffset": idx, "slides": [slides[idx]]}
             single["_assets"] = build.assets(single, a.logo, a.logo_dark)
             html_path = os.path.join(tmp, f"{name}.html")
             png_path = os.path.join(a.out_dir, f"{name}.png")
