@@ -78,7 +78,8 @@ def collect_claude(claude_dir, year_str):
         except OSError:
             continue
         for line in fh:
-            if year_str not in line[:4000] and '"cost-state"' not in line[:60] and '"ai-title"' not in line[:60]:
+            # timestamp sits after the message body, so search the whole line, not a prefix
+            if year_str not in line and '"cost-state"' not in line[:60] and '"ai-title"' not in line[:60]:
                 continue
             try:
                 d = json.loads(line)
@@ -86,7 +87,10 @@ def collect_claude(claude_dir, year_str):
                 continue
             t = d.get("type"); sid = d.get("sessionId")
             if t == "cost-state":
-                cost[sid] = d; continue
+                when = parse_ts(d.get("timestamp", ""))
+                if when and str(when.year) == year_str:
+                    cost[sid] = d
+                continue
             if t == "ai-title":
                 titles[sid] = d.get("aiTitle"); continue
             if t not in ("user", "assistant"):
@@ -168,10 +172,17 @@ def collect_claude(claude_dir, year_str):
     backfill = 0; backfill_models = C()
     sc = os.path.join(claude_dir, "stats-cache.json")
     oldest = min(transcript_days, default="9999")
-    if os.path.exists(sc):
-        for row in json.load(open(sc)).get("dailyModelTokens", []):
-            if row["date"].startswith(year_str) and row["date"] < oldest:
-                for m, n in row["tokensByModel"].items():
+    try:
+        with open(sc, encoding="utf-8") as fh:
+            rows = json.load(fh).get("dailyModelTokens", [])
+    except (OSError, ValueError, AttributeError):
+        rows = []  # missing, mid-write or a newer format: skip the backfill
+    for row in rows if isinstance(rows, list) else []:
+        date = row.get("date") if isinstance(row, dict) else None
+        by_model = row.get("tokensByModel") if isinstance(row, dict) else None
+        if isinstance(date, str) and isinstance(by_model, dict) and date.startswith(year_str) and date < oldest:
+            for m, n in by_model.items():
+                if isinstance(n, (int, float)):
                     backfill += n; backfill_models[m] += n
 
     for c in cost.values():
@@ -198,7 +209,9 @@ def collect_claude(claude_dir, year_str):
             "lines_removed": lines_removed,
             "cost_usd_estimate": round(total_cost, 2),
         },
-        "tokens": {**tok, "backfilled": backfill, "total": sum(tok.values()) + backfill, "transcripts_since": oldest if oldest != "9999" else None},
+        "tokens": {**tok, "backfilled": backfill, "total": sum(tok.values()) + backfill,
+                   "fresh": tok["input_tokens"] + tok["output_tokens"] + tok["cache_creation_input_tokens"] + backfill,
+                   "transcripts_since": oldest if oldest != "9999" else None},
         "models": models.most_common(8),
         "backfill_models": backfill_models.most_common(6),
         "top_tools": tools.most_common(12),
@@ -318,7 +331,9 @@ def collect_pi(pi_dir, year_str):
             "tool_errors": errors,
             "cost_usd_estimate": round(total_cost, 2),
         },
-        "tokens": {**tok, "total": sum(tok.values()), "transcripts_since": min(days.keys(), default=None)},
+        "tokens": {**tok, "total": sum(tok.values()),
+                   "fresh": tok["input_tokens"] + tok["output_tokens"] + tok["cache_creation_input_tokens"],
+                   "transcripts_since": min(days.keys(), default=None)},
         "models": models.most_common(10),
         "top_tools": tools.most_common(15),
         "top_slash_commands": slash.most_common(10),
@@ -371,6 +386,8 @@ def main():
         "prompts": (cl["totals"]["prompts"] if cl else 0) + (pi["totals"]["prompts"] if pi else 0),
         "sessions": (cl["totals"]["sessions"] if cl else 0) + (pi["totals"]["sessions"] if pi else 0),
         "tokens_total": (cl["tokens"]["total"] if cl else 0) + (pi["tokens"]["total"] if pi else 0),
+        # headline number: input, output and cache writes; cache reads re-count the same prefix every turn
+        "tokens_fresh": (cl["tokens"]["fresh"] if cl else 0) + (pi["tokens"]["fresh"] if pi else 0),
         "subagents_spawned": (cl["totals"]["subagents_spawned"] if cl else 0) + (pi["totals"]["subagents_spawned"] if pi else 0),
         "hours": hours,
         "peak_hour": max(range(24), key=lambda h: hours[h]) if any(hours) else None,

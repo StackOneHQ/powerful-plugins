@@ -1,7 +1,7 @@
 {
   "name": "agent-wrapped",
-  "version": "1.0.0",
-  "description": "Turn a year of coding with Claude Code and Pi into a Spotify-Wrapped-style interactive HTML story deck and 2x PNG share cards, with big numbers, top 5s, drumroll reveals and real meme templates.",
+  "version": "1.1.0",
+  "description": "Spotify-Wrapped-style story deck and PNG share cards of your year: with coding agents (Claude Code and Pi history plus GitHub), or at your company from your connected work tools, for any role, with big numbers, top 5s, drumroll reveals and real meme templates.",
   "author": {
     "name": "StackOne",
     "url": "https://github.com/StackOneHQ"
@@ -10,8 +10,8 @@
   "repository": "https://github.com/StackOneHQ/powerful-plugins",
   "interface": {
     "displayName": "Agent Wrapped",
-    "shortDescription": "Turn a year of coding with Claude Code and Pi into a Spotify-Wrapped-style interactive HTML story deck and 2x PNG share…",
-    "longDescription": "Turn a year of coding with Claude Code and Pi into a Spotify-Wrapped-style interactive HTML story deck and 2x PNG share cards, with big numbers, top 5s, drumroll reveals and real meme templates.",
+    "shortDescription": "Spotify-Wrapped-style story deck and PNG share cards of your year: with coding agents (Claude Code and Pi history…",
+    "longDescription": "Spotify-Wrapped-style story deck and PNG share cards of your year: with coding agents (Claude Code and Pi history plus GitHub), or at your company from your connected work tools, for any role, with big numbers, top 5s, drumroll reveals and real meme templates.",
     "developerName": "StackOne",
     "category": "Productivity",
     "capabilities": [
@@ -31,7 +31,12 @@
     "pi",
     "claude-code",
     "memes",
-    "share-cards"
+    "share-cards",
+    "work",
+    "year-in-review",
+    "slack",
+    "linear",
+    "calendar"
   ],
   "skills": "./.codex/skills/"
 }
