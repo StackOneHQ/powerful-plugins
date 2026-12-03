@@ -74,6 +74,16 @@ class AgentWrappedBuildTests(unittest.TestCase):
         self.assertIsNone(html)
         self.assertIn("does not match", result.stderr)
 
+    def test_rejects_logo_with_hidden_secret(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            svg = Path(tmp) / "logo.svg"
+            svg.write_text(f'<svg xmlns="http://www.w3.org/2000/svg"><metadata>{LOOKALIKE}</metadata></svg>')
+            result, html = self._build(_deck(), "--logo", str(svg))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIsNone(html)
+        self.assertIn("export a clean copy", result.stderr)
+        self.assertNotIn(LOOKALIKE, result.stderr + result.stdout)
+
     def test_unknown_meme_template_fails(self) -> None:
         result, _ = self._build(_deck(slides=[{"type": "meme", "template": "../../../etc/passwd", "texts": []}]))
         self.assertNotEqual(result.returncode, 0)
@@ -212,6 +222,32 @@ class DetectSourcesTests(unittest.TestCase):
                 capture_output=True, text=True, env=env, cwd=home,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_toml_fallback_ignores_comments_and_strings(self) -> None:
+        script = (
+            "import builtins, importlib.util, sys\n"
+            "real = builtins.__import__\n"
+            "def fake(name, *a, **k):\n"
+            "    if name == 'tomllib':\n"
+            "        raise ImportError\n"
+            "    return real(name, *a, **k)\n"
+            "builtins.__import__ = fake\n"
+            "spec = importlib.util.spec_from_file_location('d', sys.argv[1])\n"
+            "d = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(d)\n"
+            "print(d.codex_server_names(sys.stdin.read()))\n"
+        )
+        toml = (
+            '# """\n[mcp_servers.real]\ncommand = "runner # not a comment"\n'
+            'env = { PRIVATE = """\n[mcp_servers.leaked]\n""" }\n'
+            "y = \'\'\'\n[mcp_servers.inlit]\n\'\'\'\n[mcp_servers.after]\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script, str(SCRIPTS / "detect_sources.py")],
+            input=toml, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "['real', 'after']")
 
 
 class CollectStatsTests(unittest.TestCase):

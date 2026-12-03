@@ -87,6 +87,7 @@ h2 { font-size: clamp(28px, 8vw, 40px); }
 .tapme { all: unset; cursor: pointer; font: 700 13px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; padding: 12px 16px; border-radius: 16px; background: var(--ac); color: var(--bg); align-self: flex-start; }
 .tapme:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 .t-suspense.revealed .tapme { display: none; }
+.big.long { font-size: clamp(38px, 11.5vw, 64px); line-height: .95; letter-spacing: -.02em; overflow-wrap: normal; }
 .t-suspense.revealed .reveal .big { animation: slam .55s cubic-bezier(.2,1.6,.4,1) both; }
 @keyframes slam { from { transform: scale(2.2); opacity: 0; } }
 
@@ -191,6 +192,7 @@ const MEMES = {
 };
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const fmt = v => typeof v === "number" ? v.toLocaleString("en-GB") : esc(v);
+const bigCls = (...parts) => parts.map(p => typeof p === "number" ? p.toLocaleString("en-GB") : String(p ?? "")).join("").length > 7 ? "big long" : "big";  // long words shrink instead of breaking mid-word
 
 function dotField(i) {
   const cols = 6 + (i % 3), rows = 5 + (i % 4), seed = i * 9301 + 49297;
@@ -213,11 +215,11 @@ function body(s) {
   const j = s.joke ? `<div class="joke rise d4">${esc(s.joke)}</div>` : "";
   switch (s.type) {
     case "cover": return `${k}<h1 class="rise d1">${esc(s.title)}</h1><p class="sub rise d2">${esc(s.sub)}</p>`;
-    case "stat": return `${k}<div class="big rise d1">${esc(s.prefix)}<span data-count="${typeof s.value === "number" ? s.value : ""}">${fmt(s.value)}</span>${esc(s.suffix)}</div><div class="label rise d2">${esc(s.label)}</div>${j}`;
+    case "stat": return `${k}<div class="${bigCls(s.prefix, s.value, s.suffix)} rise d1">${esc(s.prefix)}<span data-count="${typeof s.value === "number" ? s.value : ""}">${fmt(s.value)}</span>${esc(s.suffix)}</div><div class="label rise d2">${esc(s.label)}</div>${j}`;
     case "top5": return `${k}<h2 class="rise d1">${esc(s.title)}</h2><ol class="top5">${(s.items || []).slice(0, 5).map((it, i) => (it = it || {},
       `<li><span class="n">${i + 1}</span><span class="nm">${esc(it.name)}${it.note ? `<span class="nt">${esc(it.note)}</span>` : ""}</span><span class="v">${fmt(it.value)}</span></li>`)).join("")}</ol>${j}`;
     case "suspense": return `${k}<h2 class="rise d1">${esc(s.setup)}</h2><div class="drum"><b></b><b></b><b></b></div><button class="tapme" type="button">Reveal</button>
-      <div class="reveal"><div class="big">${fmt(s.reveal)}</div><div class="label">${esc(s.label)}</div>${s.joke ? `<div class="joke">${esc(s.joke)}</div>` : ""}</div>`;
+      <div class="reveal"><div class="${bigCls(s.reveal)}">${fmt(s.reveal)}</div><div class="label">${esc(s.label)}</div>${s.joke ? `<div class="joke">${esc(s.joke)}</div>` : ""}</div>`;
     case "bars": {
       const vals = (s.values || []).map(v => Number.isFinite(+v) ? +v : 0);
       const max = Math.max(...vals, 1), L = Array.isArray(s.labels) ? s.labels : [],

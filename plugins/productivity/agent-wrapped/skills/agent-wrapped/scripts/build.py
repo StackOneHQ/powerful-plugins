@@ -105,6 +105,11 @@ def logo_uri(path):
         head = f.read(4096)
     if not looks_right(head):
         sys.exit(f"logo content does not match its {ext} extension: {path}")
+    with open(target, "rb") as f:
+        text = f.read().decode("latin-1")  # metadata and SVG text ride along in the HTML, so scan them too
+    hits = sorted({kind for kind, rx in SENSITIVE[:-1] if rx.search(text)})
+    if hits:
+        sys.exit(f"logo file contains text that looks like {', '.join(hits)}; export a clean copy: {path}")
     return data_uri(target, mime)
 
 

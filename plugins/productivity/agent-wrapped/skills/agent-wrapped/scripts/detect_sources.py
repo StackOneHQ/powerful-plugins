@@ -77,16 +77,49 @@ def codex_server_names(text):
         except tomllib.TOMLDecodeError:
             return []
         return list(servers) if isinstance(servers, dict) else []
-    names, in_ml = [], None
+    names, state = [], None
     for line in text.splitlines():
-        for q in ('"""', "'''"):
-            if in_ml in (None, q) and line.count(q) % 2:
-                in_ml = None if in_ml else q
-        if in_ml is None:
+        if state is None:
             m = re.fullmatch(r"\s*\[mcp_servers\.(\"?)([A-Za-z0-9_.-]+)\1\]\s*(#.*)?", line)
             if m and "." not in m.group(2):
                 names.append(m.group(2))
+        state = _toml_scan(line, state)
     return names
+
+
+def _toml_scan(line, state):
+    """Return the multi-line string state at the end of one TOML line. Comments and the contents
+    of every string are skipped, so a quote or bracket inside them never changes the state."""
+    i, n = 0, len(line)
+    while i < n:
+        if state == '"""':
+            if line[i] == "\\":
+                i += 2
+                continue
+            if line.startswith('"""', i):
+                state, i = None, i + 3
+                continue
+            i += 1
+        elif state == "'''":
+            j = line.find("'''", i)
+            if j < 0:
+                return state
+            state, i = None, j + 3
+        elif line[i] == "#":
+            return state
+        elif line.startswith('"""', i) or line.startswith("'''", i):
+            state, i = line[i:i + 3], i + 3
+        elif line[i] == '"':
+            i += 1
+            while i < n and line[i] != '"':
+                i += 2 if line[i] == "\\" else 1
+            i += 1
+        elif line[i] == "'":
+            j = line.find("'", i + 1)
+            i = n if j < 0 else j + 1
+        else:
+            i += 1
+    return state
 
 
 def plausible_name(name):
