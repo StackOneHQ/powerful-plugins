@@ -23,6 +23,13 @@ def parse_ts(s):
         return None
 
 
+def from_epoch_ms(ms):
+    try:
+        return dt.datetime.fromtimestamp(ms / 1000).astimezone() if isinstance(ms, (int, float)) else None
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 def proj_name(cwd):
     return os.path.basename((cwd or "").rstrip("/")) or "unknown"
 
@@ -68,6 +75,7 @@ def collect_claude(claude_dir, year_str):
     agents = C(); hours = C(); weekdays = C(); days = C(); mcp_servers = C()
     sessions = {}; seen_msg = set(); transcript_days = set(); cost = {}; titles = {}
     lines_added = lines_removed = interrupts = subagent_files = errors = filtered_spam = 0
+    years = tuple(str(int(year_str) + d) for d in (-1, 0, 1))
 
     for f in glob.glob(os.path.join(claude_dir, "projects", "**", "*.jsonl"), recursive=True):
         is_sub = "/subagents/" in f
@@ -78,7 +86,10 @@ def collect_claude(claude_dir, year_str):
         except OSError:
             continue
         for line in fh:
-            if year_str not in line[:4000] and '"cost-state"' not in line[:60] and '"ai-title"' not in line[:60]:
+            # Cheap prefilter before parsing. The timestamp sits after the message body, so search
+            # the whole line, and accept the neighbouring years: a UTC timestamp on 31 December or
+            # 1 January can fall in the requested year in the user's local time.
+            if not any(y in line for y in years) and '"cost-state"' not in line[:60] and '"ai-title"' not in line[:60]:
                 continue
             try:
                 d = json.loads(line)
@@ -86,7 +97,12 @@ def collect_claude(claude_dir, year_str):
                 continue
             t = d.get("type"); sid = d.get("sessionId")
             if t == "cost-state":
-                cost[sid] = d; continue
+                # cost-state lines carry startTime (epoch ms), not timestamp. Keep a record we
+                # cannot date rather than drop the whole year's cost.
+                when = parse_ts(d.get("timestamp", "")) or from_epoch_ms(d.get("startTime"))
+                if when is None or str(when.year) == year_str:
+                    cost[sid] = d
+                continue
             if t == "ai-title":
                 titles[sid] = d.get("aiTitle"); continue
             if t not in ("user", "assistant"):
@@ -168,10 +184,17 @@ def collect_claude(claude_dir, year_str):
     backfill = 0; backfill_models = C()
     sc = os.path.join(claude_dir, "stats-cache.json")
     oldest = min(transcript_days, default="9999")
-    if os.path.exists(sc):
-        for row in json.load(open(sc)).get("dailyModelTokens", []):
-            if row["date"].startswith(year_str) and row["date"] < oldest:
-                for m, n in row["tokensByModel"].items():
+    try:
+        with open(sc, encoding="utf-8") as fh:
+            rows = json.load(fh).get("dailyModelTokens", [])
+    except (OSError, ValueError, AttributeError):
+        rows = []  # missing, mid-write or a newer format: skip the backfill
+    for row in rows if isinstance(rows, list) else []:
+        date = row.get("date") if isinstance(row, dict) else None
+        by_model = row.get("tokensByModel") if isinstance(row, dict) else None
+        if isinstance(date, str) and isinstance(by_model, dict) and date.startswith(year_str) and date < oldest:
+            for m, n in by_model.items():
+                if isinstance(n, (int, float)):
                     backfill += n; backfill_models[m] += n
 
     for c in cost.values():
@@ -198,7 +221,9 @@ def collect_claude(claude_dir, year_str):
             "lines_removed": lines_removed,
             "cost_usd_estimate": round(total_cost, 2),
         },
-        "tokens": {**tok, "backfilled": backfill, "total": sum(tok.values()) + backfill, "transcripts_since": oldest if oldest != "9999" else None},
+        "tokens": {**tok, "backfilled": backfill, "total": sum(tok.values()) + backfill,
+                   "fresh": tok["input_tokens"] + tok["output_tokens"] + tok["cache_creation_input_tokens"] + backfill,
+                   "transcripts_since": oldest if oldest != "9999" else None},
         "models": models.most_common(8),
         "backfill_models": backfill_models.most_common(6),
         "top_tools": tools.most_common(12),
@@ -318,7 +343,9 @@ def collect_pi(pi_dir, year_str):
             "tool_errors": errors,
             "cost_usd_estimate": round(total_cost, 2),
         },
-        "tokens": {**tok, "total": sum(tok.values()), "transcripts_since": min(days.keys(), default=None)},
+        "tokens": {**tok, "total": sum(tok.values()),
+                   "fresh": tok["input_tokens"] + tok["output_tokens"] + tok["cache_creation_input_tokens"],
+                   "transcripts_since": min(days.keys(), default=None)},
         "models": models.most_common(10),
         "top_tools": tools.most_common(15),
         "top_slash_commands": slash.most_common(10),
@@ -371,6 +398,8 @@ def main():
         "prompts": (cl["totals"]["prompts"] if cl else 0) + (pi["totals"]["prompts"] if pi else 0),
         "sessions": (cl["totals"]["sessions"] if cl else 0) + (pi["totals"]["sessions"] if pi else 0),
         "tokens_total": (cl["tokens"]["total"] if cl else 0) + (pi["tokens"]["total"] if pi else 0),
+        # headline number: input, output and cache writes; cache reads re-count the same prefix every turn
+        "tokens_fresh": (cl["tokens"]["fresh"] if cl else 0) + (pi["tokens"]["fresh"] if pi else 0),
         "subagents_spawned": (cl["totals"]["subagents_spawned"] if cl else 0) + (pi["totals"]["subagents_spawned"] if pi else 0),
         "hours": hours,
         "peak_hour": max(range(24), key=lambda h: hours[h]) if any(hours) else None,

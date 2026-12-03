@@ -1,9 +1,9 @@
 <title>__TITLE__</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Stack+Sans+Headline:wght@700&family=Stack+Sans+Text:wght@400;700&family=Geist:wght@400;600;800&family=Geist+Mono:wght@500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;600;800&family=Geist+Mono:wght@500;700&display=swap">
 <style>
-/* Layout: one phone-shaped story card on a native scroll-snap track. StackOne tokens only, Wrapped energy from full-bleed colour blocks and brand dot fields. */
+/* Layout: one phone-shaped story card on a native scroll-snap track. Neutral colour tokens plus an optional brand accent; Wrapped energy from full-bleed colour blocks and dot fields. */
 :root {
   --stage: #242424; --card: #2B2B2B;
   --head: #222121; --fore: #F4F2F0; --bgl: #FEFEFD;
@@ -12,8 +12,8 @@
   --o-bg: #412603; --o-lt: #E1BF92; --o-dk: #96580A;
   --r-bg: #3F0B0B; --r-lt: #FC6E6E; --r-dk: #C43E3E;
   --p-lt: #B6B8FF; --p-dk: #4D4EBA;
-  --display: "Stack Sans Headline", "Stack Sans Text", system-ui, sans-serif;
-  --text: "Stack Sans Text", "Geist", system-ui, sans-serif;
+  --display: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --text: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
   --body: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "Geist Mono", ui-monospace, Menlo, monospace;
   color-scheme: dark;
@@ -31,7 +31,11 @@ body { background: var(--stage); color: var(--fore); font-family: var(--body); o
 .bars i { display: block; height: 100%; width: 0; background: var(--ui); }
 .bars span.done i { width: 100%; }
 .topbar { position: absolute; z-index: 5; top: calc(26px + env(safe-area-inset-top, 0px)); left: 16px; right: 12px; display: flex; justify-content: space-between; align-items: center; color: var(--ui); }
-.topbar img { height: 16px; width: auto; display: block; }
+.topbar img { height: 16px; width: auto; max-width: 160px; display: block; }
+.topbar [hidden] { display: none; }
+.topbar .brand { display: flex; align-items: center; min-width: 0; }
+.topbar .brand.chip img { background: #FEFEFD; padding: 4px 6px; border-radius: 8px; box-sizing: content-box; }
+.topbar .wordmark { font: 700 13px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar button { all: unset; cursor: pointer; padding: 6px 8px; border-radius: 8px; font: 700 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
 .topbar button:focus-visible { outline: 2px solid currentColor; }
 
@@ -83,6 +87,7 @@ h2 { font-size: clamp(28px, 8vw, 40px); }
 .tapme { all: unset; cursor: pointer; font: 700 13px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; padding: 12px 16px; border-radius: 16px; background: var(--ac); color: var(--bg); align-self: flex-start; }
 .tapme:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 .t-suspense.revealed .tapme { display: none; }
+.big.long { font-size: clamp(38px, 11.5vw, 64px); line-height: .95; letter-spacing: -.02em; overflow-wrap: normal; }
 .t-suspense.revealed .reveal .big { animation: slam .55s cubic-bezier(.2,1.6,.4,1) both; }
 @keyframes slam { from { transform: scale(2.2); opacity: 0; } }
 
@@ -140,7 +145,7 @@ h2 { font-size: clamp(28px, 8vw, 40px); }
 <div class="stage">
   <div class="phone" id="phone">
     <div class="bars" id="bars"></div>
-    <div class="topbar"><img id="logo" alt="StackOne"><button id="pause" type="button" aria-label="Pause autoplay">Pause</button></div>
+    <div class="topbar"><div class="brand" id="brand"><img id="logo" alt="" hidden><span class="wordmark" id="wordmark"></span></div><button id="pause" type="button" aria-label="Pause autoplay">Pause</button></div>
     <div class="track" id="track" tabindex="0" aria-roledescription="carousel"></div>
     <div class="nav">
       <button id="prev" type="button" aria-label="Previous slide">&larr;</button>
@@ -153,7 +158,7 @@ h2 { font-size: clamp(28px, 8vw, 40px); }
 <script>
 const DATA = /*__DATA__*/null;
 const A = (DATA && DATA._assets) || { memes: {} };
-// Dark themes take light accents, light themes take dark accents (StackOne token pairs)
+// Dark themes take light accents, light themes take dark accents
 const THEMES = {
   green: { bg: "var(--g-bg)", fg: "var(--fore)", ac: "var(--g-lt)", dark: 1 },
   mint:  { bg: "var(--g-lt)", fg: "var(--head)", ac: "var(--g-bg)", dark: 0 },
@@ -166,7 +171,16 @@ const THEMES = {
   dark:  { bg: "var(--card)", fg: "var(--fore)", ac: "var(--g-lt)", dark: 1 },
   light: { bg: "var(--bgl)",  fg: "var(--head)", ac: "var(--g-dk)", dark: 0 },
 };
-const ORDER = ["green", "mint", "blue", "sand", "dark", "lilac", "amber", "sky", "red", "light"];
+let ORDER = ["green", "mint", "blue", "sand", "dark", "lilac", "amber", "sky", "red", "light"];
+// Optional brand accent (validated #RRGGBB from build.py): adds "brand" and "brand-dark" themes
+const BRAND = (DATA && DATA.brand) || {};
+if (/^#[0-9a-fA-F]{6}$/.test(BRAND.accent || "")) {
+  const n = parseInt(BRAND.accent.slice(1), 16), ch = [n >> 16, (n >> 8) & 255, n & 255].map(v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); });
+  const lum = .2126 * ch[0] + .7152 * ch[1] + .0722 * ch[2], light = lum > .35;
+  THEMES.brand = { bg: BRAND.accent, fg: light ? "var(--head)" : "var(--fore)", ac: light ? "var(--head)" : "var(--fore)", dark: light ? 0 : 1 };
+  THEMES["brand-dark"] = { bg: "var(--card)", fg: "var(--fore)", ac: lum < .12 ? "var(--fore)" : BRAND.accent, dark: 1 };
+  ORDER = ["brand", "mint", "blue", "sand", "brand-dark", "lilac", "amber", "sky", "red", "light", "green", "dark"];
+}
 // Real meme templates: text boxes as [left%, top%, width%, height%, rotateDeg, fontCqw, style]
 const MEMES = {
   "drake": { boxes: [[50, 0, 50, 50, 0, 6.2], [50, 50, 50, 50, 0, 6.2]] },
@@ -178,6 +192,7 @@ const MEMES = {
 };
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const fmt = v => typeof v === "number" ? v.toLocaleString("en-GB") : esc(v);
+const bigCls = (...parts) => parts.map(p => typeof p === "number" ? p.toLocaleString("en-GB") : String(p ?? "")).join("").length > 7 ? "big long" : "big";  // long words shrink instead of breaking mid-word
 
 function dotField(i) {
   const cols = 6 + (i % 3), rows = 5 + (i % 4), seed = i * 9301 + 49297;
@@ -200,28 +215,31 @@ function body(s) {
   const j = s.joke ? `<div class="joke rise d4">${esc(s.joke)}</div>` : "";
   switch (s.type) {
     case "cover": return `${k}<h1 class="rise d1">${esc(s.title)}</h1><p class="sub rise d2">${esc(s.sub)}</p>`;
-    case "stat": return `${k}<div class="big rise d1" data-count="${typeof s.value === "number" ? s.value : ""}">${esc(s.prefix)}${fmt(s.value)}${esc(s.suffix)}</div><div class="label rise d2">${esc(s.label)}</div>${j}`;
-    case "top5": return `${k}<h2 class="rise d1">${esc(s.title)}</h2><ol class="top5">${(s.items || []).slice(0, 5).map((it, i) =>
-      `<li><span class="n">${i + 1}</span><span class="nm">${esc(it.name)}${it.note ? `<span class="nt">${esc(it.note)}</span>` : ""}</span><span class="v">${fmt(it.value)}</span></li>`).join("")}</ol>${j}`;
+    case "stat": return `${k}<div class="${bigCls(s.prefix, s.value, s.suffix)} rise d1">${esc(s.prefix)}<span data-count="${typeof s.value === "number" ? s.value : ""}">${fmt(s.value)}</span>${esc(s.suffix)}</div><div class="label rise d2">${esc(s.label)}</div>${j}`;
+    case "top5": return `${k}<h2 class="rise d1">${esc(s.title)}</h2><ol class="top5">${(s.items || []).slice(0, 5).map((it, i) => (it = it || {},
+      `<li><span class="n">${i + 1}</span><span class="nm">${esc(it.name)}${it.note ? `<span class="nt">${esc(it.note)}</span>` : ""}</span><span class="v">${fmt(it.value)}</span></li>`)).join("")}</ol>${j}`;
     case "suspense": return `${k}<h2 class="rise d1">${esc(s.setup)}</h2><div class="drum"><b></b><b></b><b></b></div><button class="tapme" type="button">Reveal</button>
-      <div class="reveal"><div class="big">${fmt(s.reveal)}</div><div class="label">${esc(s.label)}</div>${s.joke ? `<div class="joke">${esc(s.joke)}</div>` : ""}</div>`;
+      <div class="reveal"><div class="${bigCls(s.reveal)}">${fmt(s.reveal)}</div><div class="label">${esc(s.label)}</div>${s.joke ? `<div class="joke">${esc(s.joke)}</div>` : ""}</div>`;
     case "bars": {
-      const max = Math.max(...s.values, 1), labs = s.axis || [s.labels[0], s.labels[Math.floor(s.labels.length / 2)], s.labels[s.labels.length - 1]];
-      return `${k}<h2 class="rise d1">${esc(s.title)}</h2><div class="chart" role="img" aria-label="${esc(s.title)}">${s.values.map((v, i) =>
-        `<div class="${i === s.highlight ? "hi" : ""}" style="height:${Math.max(2, v / max * 100)}%;animation-delay:${i * 30}ms" title="${esc(s.labels[i])}: ${v}"></div>`).join("")}</div>
+      const vals = (s.values || []).map(v => Number.isFinite(+v) ? +v : 0);
+      const max = Math.max(...vals, 1), L = Array.isArray(s.labels) ? s.labels : [],
+        labs = Array.isArray(s.axis) ? s.axis : L.length ? [L[0], L[Math.floor(L.length / 2)], L[L.length - 1]] : [];
+      return `${k}<h2 class="rise d1">${esc(s.title)}</h2><div class="chart" role="img" aria-label="${esc(s.title)}">${vals.map((v, i) =>
+        `<div class="${i === s.highlight ? "hi" : ""}" style="height:${Math.max(2, v / max * 100)}%;animation-delay:${i * 30}ms" title="${esc(L[i])}: ${v}"></div>`).join("")}</div>
         <div class="axis">${labs.map(l => `<span>${esc(l)}</span>`).join("")}</div>${j}`;
     }
     case "quote": return `${k}<div class="qmark rise d1">"</div><div class="quote rise d1">${esc(s.quote)}</div><div class="meta rise d2">${esc(s.meta)}</div>${j}`;
-    case "feed": return `${k}<h2 class="rise d1">${esc(s.title)}</h2><div class="feed">${(s.posts || []).slice(0, 4).map(p =>
-      `<div class="post"><q>${esc(p.text)}</q><small>${esc(p.meta)}</small></div>`).join("")}</div>${j}`;
+    case "feed": return `${k}<h2 class="rise d1">${esc(s.title)}</h2><div class="feed">${(s.posts || []).slice(0, 4).map(p => (p = p || {},
+      `<div class="post"><q>${esc(p.text)}</q><small>${esc(p.meta)}</small></div>`)).join("")}</div>${j}`;
     case "persona": return `${k}<div class="badge rise">${esc(s.monogram || (s.name || "?")[0])}</div><h1 class="rise d2">${esc(s.name)}</h1><p class="sub rise d2">${esc(s.tagline)}</p>
       <div class="traits rise d3">${(s.traits || []).map(t => `<span>${esc(t)}</span>`).join("")}</div>${j}`;
     case "meme": return `${k}${s.title ? `<h2 class="rise">${esc(s.title)}</h2>` : ""}${meme(s)}${j}`;
-    case "versus": return `${k}<h2 class="rise d1">${esc(s.title)}</h2><div class="versus rise d2"><div class="side"><b>${fmt(s.left.value)}</b><span>${esc(s.left.label)}</span></div>
-      <div class="vs">VS</div><div class="side"><b>${fmt(s.right.value)}</b><span>${esc(s.right.label)}</span></div></div>${j}`;
-    case "summary": return `${k}<h2>${esc(s.title)}</h2><div class="card"><div class="grid">${(s.stats || []).map(x =>
-      `<div><b>${fmt(x.value)}</b><small>${esc(x.label)}</small></div>`).join("")}</div>
-      ${s.top ? `<div><div class="kicker">${esc(s.top.title)}</div><ol>${s.top.items.map(t => `<li>${esc(t)}</li>`).join("")}</ol></div>` : ""}</div>
+    case "versus": { const l = s.left || {}, r = s.right || {};
+      return `${k}<h2 class="rise d1">${esc(s.title)}</h2><div class="versus rise d2"><div class="side"><b>${fmt(l.value)}</b><span>${esc(l.label)}</span></div>
+      <div class="vs">VS</div><div class="side"><b>${fmt(r.value)}</b><span>${esc(r.label)}</span></div></div>${j}`; }
+    case "summary": return `${k}<h2>${esc(s.title)}</h2><div class="card"><div class="grid">${(s.stats || []).map(x => (x = x || {},
+      `<div><b>${fmt(x.value)}</b><small>${esc(x.label)}</small></div>`)).join("")}</div>
+      ${s.top ? `<div><div class="kicker">${esc(s.top.title)}</div><ol>${(Array.isArray(s.top.items) ? s.top.items : []).map(t => `<li>${esc(t)}</li>`).join("")}</ol></div>` : ""}</div>
       ${s.footer ? `<div class="meta">${esc(s.footer)}</div>` : ""}`;
     default: return `${k}<h2>${esc(s.title)}</h2>${j}`;
   }
@@ -229,14 +247,17 @@ function body(s) {
 
 const track = document.getElementById("track"), bars = document.getElementById("bars"), phone = document.getElementById("phone");
 const slides = (DATA && DATA.slides) || [{ type: "cover", kicker: "No data", title: "Run the skill first", sub: "The build script fills this deck." }];
-const themeOf = (s, i) => THEMES[s.theme] || THEMES[ORDER[i % ORDER.length]];
+const OFFSET = DATA && Number.isInteger(DATA.themeOffset) && DATA.themeOffset > 0 ? DATA.themeOffset : 0;
+const themeOf = (s, i) => (Object.prototype.hasOwnProperty.call(THEMES, s.theme) && THEMES[s.theme]) || THEMES[ORDER[(i + OFFSET) % ORDER.length]];
 slides.forEach((s, i) => {
   const t = themeOf(s, i);
   const el = document.createElement("section");
   el.className = `slide t-${s.type}`;
   el.setAttribute("aria-label", `Slide ${i + 1} of ${slides.length}`);
   el.style.cssText = `--bg:${t.bg};--fg:${t.fg};--ac:${t.ac};--chip:${t.dark ? "rgba(255,255,255,.09)" : "rgba(0,0,0,.07)"}`;
-  el.innerHTML = (["meme", "top5", "feed", "summary"].includes(s.type) ? "" : dotField(i)) + body(s);
+  let inner;
+  try { inner = body(s); } catch (e) { inner = `<h2>${esc(s.title || "This slide could not be drawn")}</h2>`; }  // one bad slide never blanks the deck
+  el.innerHTML = (["meme", "top5", "feed", "summary"].includes(s.type) ? "" : dotField(i + OFFSET)) + inner;
   track.appendChild(el);
   bars.insertAdjacentHTML("beforeend", "<span><i></i></span>");
 });
@@ -249,13 +270,18 @@ function chrome(i) {
   phone.style.setProperty("--ui", t.dark ? "#F4F2F0" : "#222121");
   phone.style.setProperty("--ui-dim", t.dark ? "rgba(244,242,240,.3)" : "rgba(34,33,33,.25)");
   phone.style.setProperty("--ui-chip", t.dark ? "rgba(255,255,255,.12)" : "rgba(0,0,0,.08)");
-  const src = t.dark ? A.logoWhite : A.logo; if (src) document.getElementById("logo").src = src;
+  const logo = document.getElementById("logo"), wm = document.getElementById("wordmark"), br = document.getElementById("brand");
+  const src = t.dark ? (A.logoDark || A.logo) : A.logo;
+  if (src) { logo.src = src; logo.alt = BRAND.name || ""; logo.hidden = false; wm.hidden = true; br.classList.toggle("chip", !!(t.dark && !A.logoDark)); }
+  else { logo.hidden = true; logo.removeAttribute("src"); br.classList.remove("chip"); wm.hidden = false; wm.textContent = BRAND.name || "Wrapped"; }
 }
 function countUp(el) {
-  const target = +el.dataset.count; if (!target || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const pre = el.textContent.match(/^\D*/)[0], suf = el.textContent.match(/\D*$/)[0], st = performance.now();
+  const target = +el.dataset.count;
+  if (!Number.isFinite(target) || !target || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const final = target.toLocaleString("en-GB"), dp = Math.min(3, (String(target).split(".")[1] || "").length), st = performance.now();
   const step = n => { const p = Math.min(1, (n - st) / 1400), e = 1 - Math.pow(1 - p, 3);
-    el.textContent = pre + Math.round(target * e).toLocaleString("en-GB") + suf; if (p < 1) requestAnimationFrame(step); };
+    el.textContent = p < 1 ? (target * e).toLocaleString("en-GB", { minimumFractionDigits: dp, maximumFractionDigits: dp }) : final;
+    if (p < 1) requestAnimationFrame(step); };
   requestAnimationFrame(step);
 }
 function activate(i) {
