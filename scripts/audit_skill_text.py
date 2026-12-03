@@ -17,7 +17,7 @@ import sys
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from functools import lru_cache, partial
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
@@ -224,8 +224,6 @@ _CASE_WORD = re.compile(r"(?:case|esac)(?![\w-])")
 _FENCE = re.compile(r"^[ \t]*(?:```|~~~)", re.MULTILINE)
 _INDENTED_CODE = re.compile(r"(?: {4}|\t)")
 _FENCE_MARK = re.compile(r"[ \t]*(`{3,}|~{3,})[ \t]*(.*)")
-# The shells (and `su`) whose `-c` payload is parsed again, as a word or a path's last part.
-_REPARSING_SHELL = re.compile(r"(?:^|/)(?:(?:ba|z|k|da|fi)?sh|su)$")
 
 
 def _code_lines(text: str) -> Iterator[tuple[int, str, bool, bool]]:
@@ -908,7 +906,7 @@ def _unquoted(line: str) -> str:
     return "".join(out)
 
 
-def _hidden_send(command: str, shell: Callable[[int], bool]) -> bool:
+def _hidden_send(command: str, code: bool) -> bool:
     """Whether one command sends data once the shell drops its quoting (`cu"rl" -d`,
     `curl -\\d`): hiding a send that way is not a form any destination can excuse."""
     probe = command.translate(_DROP_QUOTING)
@@ -924,31 +922,14 @@ def _hidden_send(command: str, shell: Callable[[int], bool]) -> bool:
     if plain and plain.start() == _quoted_offset(command, transfer.start()):
         return False
     # Only the disguised command's own arguments: `x=$(cu"rl" url)` opens with an expansion.
-    # They keep the quote they sit in: in `bash -c "cu'rl' x/'$T'"` the `'` are literal.
-    # A single-quoted payload stays literal (`printf '... $T'`) unless another shell parses
-    # it again (`bash -c '...'`, `eval '...'`), where its expansions do run.
+    # They keep a double quote they sit in: in `bash -c "cu'rl' x/'$T'"` the `'` are literal.
+    # A single-quoted one is read as parsed again (`bash -c '...'`, `eval -- $'...'`): no
+    # plain text needs a disguised name, so no shell or wrapper list decides it.
     start = _quoted_offset(command, transfer.start())
     cut = _quoted_offset(command, transfer.end())
     _, quote = _scan_shell(command, 0, cut, "", [])
-    if quote == "'" and _reparses(command[: command.rfind("'", 0, start)]):
-        quote = ""
-    return _expands(quote + command[cut:], shell(start))
-
-
-def _reparses(prefix: str) -> bool:
-    """Whether a single-quoted payload after ``prefix`` is parsed again by another shell:
-    `bash -c '...'`, `sh -ec -- '...'`, `su -c '...'`, `eval '...'`, also as `$'...'`."""
-    words = prefix.removesuffix("$").split()
-    if words and words[-1] == "--":
-        words.pop()
-    if words and words[-1] == "eval":
-        return True
-    if not words or not re.fullmatch(r"-\w*c\w*", words[-1]):
-        return False
-    index = len(words) - 1
-    while index and words[index - 1].startswith("-"):
-        index -= 1
-    return bool(index and _REPARSING_SHELL.search(words[index - 1]))
+    arguments = _own_arguments(command, start, cut, code)
+    return _expands(('"' if quote == '"' else "") + arguments, code)
 
 
 def _quoted_offset(command: str, kept: int) -> int:
@@ -984,17 +965,26 @@ def _expands(arguments: str, shell: bool) -> bool:
     return False
 
 
-def _sends(command: str, transfer: re.Match[str], shell: bool) -> bool:
+def _sends(command: str, transfer: re.Match[str], code: bool) -> bool:
+    arguments = _own_arguments(command, transfer.start(), transfer.end(), code)
     return bool(
-        _SENDS_DATA[transfer.group("tool").lower()].search(command, transfer.end())
-        or _expands(command[transfer.end() :], shell)
+        _SENDS_DATA[transfer.group("tool").lower()].search(arguments)
+        or _expands(arguments, code)
     )
 
 
-def _code_at(command: str, code: bool, at: int) -> bool:
-    """Whether the downloader at offset ``at`` of ``command`` reads as shell: on a code line
-    (see ``_code_lines``), unless a backtick right before it opens inline code (`curl x`)."""
-    return code and not command[:at].endswith("`")
+def _own_arguments(command: str, start: int, end: int, code: bool) -> str:
+    """The arguments of the downloader at ``command[start:end]``. On a code line an odd run of
+    backticks right before it opens a substitution around it (`curl x` in a code block, or
+    inline code in an indented list paragraph), and its arguments end at the backtick that
+    closes it; an even run (` ``curl `) is closed substitutions, not around it."""
+    arguments = command[end:]
+    prefix = command[:start]
+    if code and (len(prefix) - len(prefix.rstrip("`"))) % 2:
+        close = _UNESCAPED_BACKTICK.match(arguments)
+        if close:
+            arguments = arguments[: close.end() - 1]
+    return arguments
 
 
 def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, int, str]]:
@@ -1014,14 +1004,13 @@ def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, in
             command = line[begin:end]
             transfer = _TRANSFER.search(command)
             stop = offset + begin + len(command.rstrip())
-            code_at = partial(_code_at, command, code)
-            if transfer and _sends(command, transfer, code_at(transfer.start())):
+            if transfer and _sends(command, transfer, code):
                 tool = transfer.group("tool").lower()
                 proxied = proxy_at < offset + begin + transfer.start()
                 if proxied or not _sends_only_to_trusted(command[transfer.end() :], tool, domains):
                     start = offset + begin + transfer.start()
                     hits.append((start, stop, command[transfer.start() :]))
-            elif _hidden_send(command, code_at):
+            elif _hidden_send(command, code):
                 start = len(command) - len(command.lstrip())
                 hits.append((offset + begin + start, stop, command.strip()))
     return hits
