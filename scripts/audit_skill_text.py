@@ -907,39 +907,31 @@ def _unquoted(line: str) -> str:
 
 
 def _hidden_send(command: str, code: bool, context: _Context, begin: int) -> bool:
-    """Whether one command sends data once the shell drops its quoting (`cu"rl" -d`,
-    `curl -\\d`): hiding a send that way is not a form any destination can excuse."""
+    """Whether a downloader in the command at ``line[begin:]`` sends data once the shell drops
+    its quoting (`cu"rl" -d`, `curl -\\d`): hiding a send that way is not a form any destination
+    can excuse. A plain name with its flags in view is left to the trusted-destination check."""
     probe = command.translate(_DROP_QUOTING)
-    transfer = _TRANSFER.search(probe)
-    if not transfer:
-        return False
-    if _SENDS_DATA[transfer.group("tool").lower()].search(probe, transfer.end()):
-        return True
-    # Expansions are read on the quoted text, where a single-quoted `$x` stays literal; only
-    # when the tool name itself was disguised, which no plain command does. A plain `curl`
-    # later in the command (`cu"rl" -H "$K" x/curl`) is not the one that runs.
-    plain = _TRANSFER.search(command)
-    if plain and plain.start() == _quoted_offset(command, transfer.start()):
-        return False
-    # Only the disguised command's own arguments: `x=$(cu"rl" url)` opens with an expansion.
-    # They keep a double quote they sit in: in `bash -c "cu'rl' x/'$T'"` the `'` are literal.
-    # A single-quoted one is read as parsed again (`bash -c '...'`, `eval -- $'...'`): no
-    # plain text needs a disguised name, so no shell or wrapper list decides it.
-    cut = begin + _quoted_offset(command, transfer.end())
-    readings, _ = _own_arguments(context, cut, begin + len(command), code)
-    return any(_expands(reading, code) for reading in readings)
-
-
-def _quoted_offset(command: str, kept: int) -> int:
-    """Where in ``command`` the character at ``kept`` of its unquoted form sits (see
-    ``_DROP_QUOTING``), past any quoting before it."""
-    for index, char in enumerate(command):
-        if char in "\\'\"":
-            continue
-        if not kept:
-            return index
-        kept -= 1
-    return len(command)
+    # Where each character of ``probe`` sits in ``command``, past the quoting before it.
+    kept = [index for index, char in enumerate(command) if char not in _SHELL_QUOTING]
+    kept.append(len(command))
+    end = begin + len(command)
+    position = 0
+    while transfer := _TRANSFER.search(probe, position):
+        sends = _SENDS_DATA[transfer.group("tool").lower()]
+        cut = kept[transfer.end()]
+        readings, stop = _own_arguments(context, begin + cut, end, code)
+        revealed = context.command[begin + cut : stop].translate(_DROP_QUOTING)
+        if _TRANSFER.match(command, kept[transfer.start()]):
+            if sends.search(revealed) and not any(sends.search(form) for form in readings):
+                return True
+        # A disguised name: expansions are read on the quoted text, in each quote it may sit
+        # in (`bash -c "cu'rl' x/'$T'"`, or parsed again after `bash -c '...'`).
+        elif sends.search(revealed) or any(_expands(form, code) for form in readings):
+            return True
+        if stop >= end:
+            return False
+        position = bisect_left(kept, stop - begin) + 1
+    return False
 
 
 def _expands(arguments: str, shell: bool) -> bool:
@@ -1085,22 +1077,19 @@ def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, in
             command = line[begin:end]
             stop = offset + begin + len(command.rstrip())
             # `reach` ends at a substitution around the downloader, or runs past the split
-            # when one among its arguments holds a break (`` curl x/`a; b` ``). A disguised
-            # send is looked for only past every send already judged trusted.
-            rest: int | None = begin
+            # when one among its arguments holds a break (`` curl x/`a; b` ``).
+            reported = False
             for transfer, reach in _sends_in(sending, begin, end, code):
                 tool = transfer.group("tool").lower()
                 proxied = proxy_at < offset + transfer.start()
                 if proxied or not _sends_only_to_trusted(line[transfer.end() : reach], tool, domains):
                     stop = max(stop, offset + reach)
                     hits.append((offset + transfer.start(), stop, line[transfer.start() : reach]))
-                    rest = None
+                    reported = True
                     break
-                rest = reach if reach < end else None
-            if rest is not None and _hidden_send(line[rest:end], code, hiding, rest):
-                hidden = line[rest:end]
-                start = rest + len(hidden) - len(hidden.lstrip())
-                hits.append((offset + start, stop, hidden.strip()))
+            if not reported and _hidden_send(command, code, hiding, begin):
+                start = len(command) - len(command.lstrip())
+                hits.append((offset + begin + start, stop, command.strip()))
     return hits
 
 
