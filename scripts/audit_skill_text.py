@@ -963,16 +963,18 @@ def _expands(arguments: str, shell: bool) -> bool:
     return False
 
 
-def _first_send(context: _Context, begin: int, end: int, code: bool) -> re.Match[str] | None:
-    """The first downloader in the command at ``line[begin:end]`` that sends data. A later one
-    is read only past a substitution that ended the one before it
-    (`` x=`curl a` curl -H "$T" b ``); otherwise the first one's arguments already hold it."""
+def _first_send(
+    context: _Context, begin: int, end: int, code: bool
+) -> tuple[re.Match[str], int] | None:
+    """The first downloader in the command at ``line[begin:end]`` that sends data, and where
+    its arguments end. A later one is read only past a substitution that ended the one before
+    it (`` x=`curl a` curl -H "$T" b ``); otherwise the first one's arguments already hold it."""
     position = begin
     while transfer := _TRANSFER.search(context.command, position, end):
         sends = _SENDS_DATA[transfer.group("tool").lower()]
         readings, stop = _own_arguments(context, transfer.end(), end, code)
         if any(sends.search(reading) or _expands(reading, code) for reading in readings):
-            return transfer
+            return transfer, max(stop, end)
         if stop == end:
             return None
         position = stop + 1
@@ -1000,14 +1002,17 @@ class _Context:
             if char == "\\" and quote != "'":
                 index += 2
                 continue
-            if char == "`" and (inside or quote != "'"):
+            if char == "`" and (inside or quote not in ("'", "$'")):
                 if inside:
                     inside, quote = False, self.outer
                 else:
                     inside, self.outer, quote = True, quote, ""
-            elif quote == "'":
+            elif quote in ("'", "$'"):
                 if char == "'":
                     quote = ""
+            elif char == "$" and not quote and command.startswith("'", index + 1):
+                quote = "$'"  # ANSI-C quoting, where `\'` does not close
+                index += 1
             elif char == '"':
                 quote = "" if quote == '"' else '"'
             elif char == "'" and not quote:
@@ -1016,11 +1021,13 @@ class _Context:
                 self.stack.append(quote)
                 quote = ""
                 index += 1
+            elif char == "(" and not quote and self.stack:
+                self.stack.append("")  # a subshell inside the substitution
             elif char == ")" and not quote and self.stack:
                 quote = self.stack.pop()
             index += 1
         self.index, self.quote, self.inside = index, quote, inside
-        return inside, quote
+        return inside, quote[-1:]
 
 
 _BACKTICK_ESCAPE = re.compile(r"\\([\\`$\"])")
@@ -1079,13 +1086,17 @@ def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, in
         sending, hiding = _Context(line), _Context(line)
         for begin, end in zip(begins, ends, strict=True):
             command = line[begin:end]
-            transfer = _first_send(sending, begin, end, code)
+            found = _first_send(sending, begin, end, code)
             stop = offset + begin + len(command.rstrip())
-            if transfer:
+            if found:
+                # The arguments run to `reach`, past the split when a substitution among them
+                # holds a break (`` curl x/`a; b` ``).
+                transfer, reach = found
                 tool = transfer.group("tool").lower()
                 proxied = proxy_at < offset + transfer.start()
-                if proxied or not _sends_only_to_trusted(line[transfer.end() : end], tool, domains):
-                    hits.append((offset + transfer.start(), stop, line[transfer.start() : end]))
+                if proxied or not _sends_only_to_trusted(line[transfer.end() : reach], tool, domains):
+                    stop = max(stop, offset + reach)
+                    hits.append((offset + transfer.start(), stop, line[transfer.start() : reach]))
             elif _hidden_send(command, code, hiding, begin):
                 start = len(command) - len(command.lstrip())
                 hits.append((offset + begin + start, stop, command.strip()))
