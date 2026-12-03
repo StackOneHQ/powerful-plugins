@@ -1,0 +1,298 @@
+<title>__TITLE__</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Stack+Sans+Headline:wght@700&family=Stack+Sans+Text:wght@400;700&family=Geist:wght@400;600;800&family=Geist+Mono:wght@500;700&display=swap">
+<style>
+/* Layout: one phone-shaped story card on a native scroll-snap track. StackOne tokens only, Wrapped energy from full-bleed colour blocks and brand dot fields. */
+:root {
+  --stage: #242424; --card: #2B2B2B;
+  --head: #222121; --fore: #F4F2F0; --bgl: #FEFEFD;
+  --g-bg: #042515; --g-lt: #76D6AE; --g-dk: #047B43;
+  --b-bg: #052242; --b-lt: #92B2FF; --b-dk: #0C58AE;
+  --o-bg: #412603; --o-lt: #E1BF92; --o-dk: #96580A;
+  --r-bg: #3F0B0B; --r-lt: #FC6E6E; --r-dk: #C43E3E;
+  --p-lt: #B6B8FF; --p-dk: #4D4EBA;
+  --display: "Stack Sans Headline", "Stack Sans Text", system-ui, sans-serif;
+  --text: "Stack Sans Text", "Geist", system-ui, sans-serif;
+  --body: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Geist Mono", ui-monospace, Menlo, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { background: var(--stage); color: var(--fore); font-family: var(--body); overflow: hidden; }
+.stage { height: 100%; display: grid; place-items: center; padding-block: 12px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.phone { position: relative; width: min(100%, 460px); height: min(100%, 860px); border-radius: 32px; overflow: hidden; background: var(--card); box-shadow: 0 30px 80px rgba(0,0,0,.45); }
+@media (max-width: 520px) { .stage { padding: 0; } .phone { width: 100%; height: 100%; border-radius: 0; } }
+
+.bars { position: absolute; z-index: 5; inset: 0 0 auto; display: flex; gap: 4px; padding: calc(12px + env(safe-area-inset-top, 0px)) 14px 0; }
+.bars span { flex: 1; height: 3px; border-radius: 2px; background: var(--ui-dim); overflow: hidden; }
+.bars i { display: block; height: 100%; width: 0; background: var(--ui); }
+.bars span.done i { width: 100%; }
+.topbar { position: absolute; z-index: 5; top: calc(26px + env(safe-area-inset-top, 0px)); left: 16px; right: 12px; display: flex; justify-content: space-between; align-items: center; color: var(--ui); }
+.topbar img { height: 16px; width: auto; display: block; }
+.topbar button { all: unset; cursor: pointer; padding: 6px 8px; border-radius: 8px; font: 700 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.topbar button:focus-visible { outline: 2px solid currentColor; }
+
+.track { height: 100%; display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.track::-webkit-scrollbar { display: none; }
+.slide { position: relative; flex: 0 0 100%; min-width: 0; height: 100%; scroll-snap-align: start; overflow: hidden;
+  background: var(--bg); color: var(--fg); padding: 76px 26px 84px; display: flex; flex-direction: column; justify-content: center; gap: 18px; }
+.slide > * { position: relative; z-index: 1; }
+
+.dots { position: absolute; z-index: 0; pointer-events: none; display: grid; gap: var(--gap); grid-template-columns: repeat(var(--cols), var(--sz)); }
+.dots b { width: var(--sz); height: var(--sz); border-radius: 40%; background: var(--ac); }
+.dots b.l1 { opacity: .18; } .dots b.l2 { opacity: .45; } .dots b.l3 { opacity: 1; } .dots b.l0 { visibility: hidden; }
+.on .dots b { animation: blink 2.6s ease-in-out infinite alternate; animation-delay: var(--d); }
+@keyframes blink { 50% { transform: scale(.55); } }
+
+.kicker { font: 700 12px/1.3 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--ac); }
+h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; line-height: .95; letter-spacing: -.02em; text-wrap: balance; }
+h1 { font-size: clamp(42px, 12.5vw, 62px); }
+h2 { font-size: clamp(28px, 8vw, 40px); }
+.big { font: 700 clamp(62px, 21vw, 112px)/.88 var(--display); letter-spacing: -.04em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; color: var(--ac); }
+.label { font: 600 18px/1.3 var(--text); }
+.joke { font: 500 16px/1.45 var(--body); max-width: 34ch; padding: 12px 14px; border-radius: 16px; background: var(--chip); }
+.sub { font: 400 17px/1.45 var(--body); max-width: 36ch; }
+
+.top5 { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.top5 li { display: grid; grid-template-columns: 40px 1fr auto; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 16px; background: var(--chip); }
+.top5 .n { font: 700 28px/1 var(--display); color: var(--ac); }
+.top5 .nm { font: 700 16px/1.2 var(--text); overflow-wrap: anywhere; min-width: 0; }
+.top5 .nt { display: block; font: 400 12.5px/1.3 var(--body); opacity: .8; margin-top: 2px; }
+.top5 .v { font: 700 13px/1 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.top5 li:first-child { background: var(--ac); color: var(--bg); }
+.top5 li:first-child .n { color: var(--bg); }
+.on .top5 li { animation: pop .5s both; }
+.on .top5 li:nth-child(1) { animation-delay: 2.4s; } .on .top5 li:nth-child(2) { animation-delay: 1.8s; }
+.on .top5 li:nth-child(3) { animation-delay: 1.2s; } .on .top5 li:nth-child(4) { animation-delay: .7s; } .on .top5 li:nth-child(5) { animation-delay: .25s; }
+@keyframes pop { from { opacity: 0; transform: translateY(14px) scale(.97); } }
+
+.on .rise { animation: rise .7s cubic-bezier(.2,.9,.2,1) both; }
+.on .rise.d1 { animation-delay: .15s; } .on .rise.d2 { animation-delay: .4s; } .on .rise.d3 { animation-delay: .9s; } .on .rise.d4 { animation-delay: 1.5s; }
+@keyframes rise { from { opacity: 0; transform: translateY(28px); } }
+
+.t-suspense .reveal { display: flex; flex-direction: column; gap: 14px; }
+.t-suspense:not(.revealed) .reveal { visibility: hidden; }
+.drum { display: flex; gap: 8px; align-items: center; }
+.drum b { width: 16px; height: 16px; border-radius: 40%; background: var(--ac); animation: beat .6s infinite alternate; }
+.drum b:nth-child(2) { animation-delay: .2s; } .drum b:nth-child(3) { animation-delay: .4s; }
+@keyframes beat { to { transform: scale(.4); opacity: .3; } }
+.t-suspense.revealed .drum { display: none; }
+.tapme { all: unset; cursor: pointer; font: 700 13px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; padding: 12px 16px; border-radius: 16px; background: var(--ac); color: var(--bg); align-self: flex-start; }
+.tapme:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+.t-suspense.revealed .tapme { display: none; }
+.t-suspense.revealed .reveal .big { animation: slam .55s cubic-bezier(.2,1.6,.4,1) both; }
+@keyframes slam { from { transform: scale(2.2); opacity: 0; } }
+
+.chart { display: flex; align-items: flex-end; gap: 3px; height: 180px; padding-top: 8px; }
+.chart div { flex: 1; min-width: 0; background: var(--fg); opacity: .3; border-radius: 4px 4px 0 0; transform-origin: bottom; }
+.chart div.hi { opacity: 1; background: var(--ac); }
+.on .chart div { animation: grow .8s cubic-bezier(.2,.9,.2,1) both; }
+@keyframes grow { from { transform: scaleY(0); } }
+.axis { display: flex; justify-content: space-between; font: 500 11px/1 var(--mono); opacity: .8; }
+
+.quote { font: 700 clamp(23px, 6.4vw, 31px)/1.15 var(--display); letter-spacing: -.01em; overflow-wrap: anywhere; }
+.qmark { font: 700 84px/.5 var(--display); color: var(--ac); height: 34px; }
+.meta { font: 600 13px/1.4 var(--mono); opacity: .85; }
+.feed { display: flex; flex-direction: column; gap: 10px; }
+.feed .post { padding: 14px 16px; border-radius: 16px; background: var(--chip); display: grid; gap: 6px; }
+.feed .post q { font: 700 17px/1.3 var(--text); quotes: "\"" "\""; overflow-wrap: anywhere; }
+.feed .post small { font: 600 11.5px/1.3 var(--mono); opacity: .8; }
+.on .feed .post { animation: pop .5s both; }
+.on .feed .post:nth-child(2) { animation-delay: .5s; } .on .feed .post:nth-child(3) { animation-delay: 1s; } .on .feed .post:nth-child(4) { animation-delay: 1.5s; }
+
+.badge { width: 140px; aspect-ratio: 1; border-radius: 40%; display: grid; place-items: center; background: var(--ac); color: var(--bg); font: 700 52px/1 var(--display); }
+.t-persona.on .badge { animation: spin 1.1s cubic-bezier(.2,.9,.2,1) both; }
+@keyframes spin { from { transform: rotate(-200deg) scale(.2); } }
+.traits { display: flex; flex-wrap: wrap; gap: 8px; }
+.traits span { font: 600 13px/1 var(--body); padding: 10px 12px; border-radius: 14px; background: var(--chip); }
+
+.meme { position: relative; container-type: inline-size; width: 100%; border-radius: 16px; overflow: hidden; background: #fff; }
+.meme img { display: block; width: 100%; height: auto; }
+.meme .box { position: absolute; display: flex; align-items: center; justify-content: center; text-align: center; padding: 1.2cqw;
+  font-family: var(--display); font-weight: 700; line-height: 1.08; color: #000; overflow-wrap: anywhere; }
+.meme .box.outline { color: #fff; text-transform: uppercase; text-shadow: 0 0 .9cqw #000, .25cqw .25cqw 0 #000, -.25cqw -.25cqw 0 #000, .25cqw -.25cqw 0 #000, -.25cqw .25cqw 0 #000; }
+.meme-credit { font: 500 10px/1 var(--mono); opacity: .6; }
+
+.versus { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; }
+.versus .side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.versus .side b { font: 700 clamp(32px, 10vw, 50px)/.92 var(--display); overflow-wrap: anywhere; color: var(--ac); }
+.versus .side span { font: 600 14px/1.3 var(--text); }
+.versus .vs { font: 700 18px/1 var(--display); width: 50px; aspect-ratio: 1; border-radius: 40%; display: grid; place-items: center; background: var(--fg); color: var(--bg); }
+
+.t-summary { justify-content: flex-start; gap: 14px; }
+.card { border-radius: 24px; background: var(--chip); padding: 16px; display: grid; gap: 14px; }
+.card .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 12px; }
+.card .grid div { min-width: 0; }
+.card .grid b { display: block; font: 700 26px/1 var(--display); overflow-wrap: anywhere; color: var(--ac); font-variant-numeric: tabular-nums; }
+.card .grid small { font: 600 11px/1.3 var(--mono); letter-spacing: .06em; text-transform: uppercase; opacity: .85; }
+.card ol { margin: 0; padding-left: 20px; font: 600 14px/1.55 var(--text); }
+
+.nav { position: absolute; z-index: 5; inset: auto 0 0; display: flex; justify-content: space-between; align-items: center; padding: 0 14px calc(16px + env(safe-area-inset-bottom, 0px)); pointer-events: none; }
+.nav button { all: unset; pointer-events: auto; cursor: pointer; width: 44px; height: 44px; border-radius: 40%; display: grid; place-items: center; background: var(--ui-chip); color: var(--ui); font: 700 18px/1 var(--body); }
+.nav button:focus-visible { outline: 2px solid var(--ui); outline-offset: 2px; }
+.nav .count { font: 700 12px/1 var(--mono); background: var(--ui-chip); color: var(--ui); padding: 8px 10px; border-radius: 12px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+
+<div class="stage">
+  <div class="phone" id="phone">
+    <div class="bars" id="bars"></div>
+    <div class="topbar"><img id="logo" alt="StackOne"><button id="pause" type="button" aria-label="Pause autoplay">Pause</button></div>
+    <div class="track" id="track" tabindex="0" aria-roledescription="carousel"></div>
+    <div class="nav">
+      <button id="prev" type="button" aria-label="Previous slide">&larr;</button>
+      <span class="count" id="count"></span>
+      <button id="next" type="button" aria-label="Next slide">&rarr;</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const DATA = /*__DATA__*/null;
+const A = (DATA && DATA._assets) || { memes: {} };
+// Dark themes take light accents, light themes take dark accents (StackOne token pairs)
+const THEMES = {
+  green: { bg: "var(--g-bg)", fg: "var(--fore)", ac: "var(--g-lt)", dark: 1 },
+  mint:  { bg: "var(--g-lt)", fg: "var(--head)", ac: "var(--g-bg)", dark: 0 },
+  blue:  { bg: "var(--b-bg)", fg: "var(--fore)", ac: "var(--b-lt)", dark: 1 },
+  sky:   { bg: "var(--b-lt)", fg: "var(--head)", ac: "var(--b-bg)", dark: 0 },
+  amber: { bg: "var(--o-bg)", fg: "var(--fore)", ac: "var(--o-lt)", dark: 1 },
+  sand:  { bg: "var(--o-lt)", fg: "var(--head)", ac: "var(--o-bg)", dark: 0 },
+  red:   { bg: "var(--r-bg)", fg: "var(--fore)", ac: "var(--r-lt)", dark: 1 },
+  lilac: { bg: "var(--p-lt)", fg: "var(--head)", ac: "var(--p-dk)", dark: 0 },
+  dark:  { bg: "var(--card)", fg: "var(--fore)", ac: "var(--g-lt)", dark: 1 },
+  light: { bg: "var(--bgl)",  fg: "var(--head)", ac: "var(--g-dk)", dark: 0 },
+};
+const ORDER = ["green", "mint", "blue", "sand", "dark", "lilac", "amber", "sky", "red", "light"];
+// Real meme templates: text boxes as [left%, top%, width%, height%, rotateDeg, fontCqw, style]
+const MEMES = {
+  "drake": { boxes: [[50, 0, 50, 50, 0, 6.2], [50, 50, 50, 50, 0, 6.2]] },
+  "expanding-brain": { boxes: [[0, 0, 49, 25, 0, 4.6], [0, 25, 49, 25, 0, 4.6], [0, 50, 49, 25, 0, 4.6], [0, 75, 49, 25, 0, 4.6]] },
+  "distracted-boyfriend": { boxes: [[6, 60, 38, 22, 0, 5, "outline"], [44, 14, 30, 18, 0, 5, "outline"], [68, 28, 31, 20, 0, 5, "outline"]] },
+  "two-buttons": { boxes: [[11, 9, 30, 11, -12, 4.4], [44, 5.5, 28, 11, -12, 4.4], [4, 83, 92, 11, 0, 6, "outline"]] },
+  "gru-plan": { boxes: [[30, 9, 18, 34, 0, 3.3], [79.5, 9, 18, 34, 0, 3.3], [30, 58, 18, 34, 0, 3.3], [79.5, 58, 18, 34, 0, 3.3]] },
+  "change-my-mind": { boxes: [[49, 63, 44, 11, -7, 4.2]] },
+};
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmt = v => typeof v === "number" ? v.toLocaleString("en-GB") : esc(v);
+
+function dotField(i) {
+  const cols = 6 + (i % 3), rows = 5 + (i % 4), seed = i * 9301 + 49297;
+  let r = seed, h = "";
+  for (let k = 0; k < cols * rows; k++) { r = (r * 9301 + 49297) % 233280; const v = r / 233280;
+    h += `<b class="l${v < .3 ? 0 : v < .6 ? 1 : v < .85 ? 2 : 3}" style="--d:${(v * 2).toFixed(2)}s"></b>`; }
+  const pos = [["right:-12px", "top:64px"], ["left:-14px", "bottom:70px"], ["right:-10px", "bottom:60px"], ["left:-12px", "top:70px"]][i % 4];
+  return `<div class="dots" style="--cols:${cols};--sz:14px;--gap:8px;${pos.join(";")}"></div>`.replace("></div>", `>${h}</div>`);
+}
+function meme(s) {
+  const spec = MEMES[s.template], src = A.memes[s.template];
+  if (!spec || !src) return `<div class="joke">Missing meme template: ${esc(s.template)}</div>`;
+  return `<div class="meme rise d1"><img src="${src}" alt="${esc(s.template.replace(/-/g, " "))} meme">${(s.texts || []).map((t, k) => {
+    const b = spec.boxes[k]; if (!b || !t) return "";
+    return `<div class="box ${b[6] || ""}" style="left:${b[0]}%;top:${b[1]}%;width:${b[2]}%;height:${b[3]}%;transform:rotate(${b[4]}deg);font-size:${(s.fontScale || 1) * b[5]}cqw">${esc(t)}</div>`;
+  }).join("")}</div>`;
+}
+function body(s) {
+  const k = s.kicker ? `<div class="kicker rise">${esc(s.kicker)}</div>` : "";
+  const j = s.joke ? `<div class="joke rise d4">${esc(s.joke)}</div>` : "";
+  switch (s.type) {
+    case "cover": return `${k}<h1 class="rise d1">${esc(s.title)}</h1><p class="sub rise d2">${esc(s.sub)}</p>`;
+    case "stat": return `${k}<div class="big rise d1" data-count="${typeof s.value === "number" ? s.value : ""}">${esc(s.prefix)}${fmt(s.value)}${esc(s.suffix)}</div><div class="label rise d2">${esc(s.label)}</div>${j}`;
+    case "top5": return `${k}<h2 class="rise d1">${esc(s.title)}</h2><ol class="top5">${(s.items || []).slice(0, 5).map((it, i) =>
+      `<li><span class="n">${i + 1}</span><span class="nm">${esc(it.name)}${it.note ? `<span class="nt">${esc(it.note)}</span>` : ""}</span><span class="v">${fmt(it.value)}</span></li>`).join("")}</ol>${j}`;
+    case "suspense": return `${k}<h2 class="rise d1">${esc(s.setup)}</h2><div class="drum"><b></b><b></b><b></b></div><button class="tapme" type="button">Reveal</button>
+      <div class="reveal"><div class="big">${fmt(s.reveal)}</div><div class="label">${esc(s.label)}</div>${s.joke ? `<div class="joke">${esc(s.joke)}</div>` : ""}</div>`;
+    case "bars": {
+      const max = Math.max(...s.values, 1), labs = s.axis || [s.labels[0], s.labels[Math.floor(s.labels.length / 2)], s.labels[s.labels.length - 1]];
+      return `${k}<h2 class="rise d1">${esc(s.title)}</h2><div class="chart" role="img" aria-label="${esc(s.title)}">${s.values.map((v, i) =>
+        `<div class="${i === s.highlight ? "hi" : ""}" style="height:${Math.max(2, v / max * 100)}%;animation-delay:${i * 30}ms" title="${esc(s.labels[i])}: ${v}"></div>`).join("")}</div>
+        <div class="axis">${labs.map(l => `<span>${esc(l)}</span>`).join("")}</div>${j}`;
+    }
+    case "quote": return `${k}<div class="qmark rise d1">"</div><div class="quote rise d1">${esc(s.quote)}</div><div class="meta rise d2">${esc(s.meta)}</div>${j}`;
+    case "feed": return `${k}<h2 class="rise d1">${esc(s.title)}</h2><div class="feed">${(s.posts || []).slice(0, 4).map(p =>
+      `<div class="post"><q>${esc(p.text)}</q><small>${esc(p.meta)}</small></div>`).join("")}</div>${j}`;
+    case "persona": return `${k}<div class="badge rise">${esc(s.monogram || (s.name || "?")[0])}</div><h1 class="rise d2">${esc(s.name)}</h1><p class="sub rise d2">${esc(s.tagline)}</p>
+      <div class="traits rise d3">${(s.traits || []).map(t => `<span>${esc(t)}</span>`).join("")}</div>${j}`;
+    case "meme": return `${k}${s.title ? `<h2 class="rise">${esc(s.title)}</h2>` : ""}${meme(s)}${j}`;
+    case "versus": return `${k}<h2 class="rise d1">${esc(s.title)}</h2><div class="versus rise d2"><div class="side"><b>${fmt(s.left.value)}</b><span>${esc(s.left.label)}</span></div>
+      <div class="vs">VS</div><div class="side"><b>${fmt(s.right.value)}</b><span>${esc(s.right.label)}</span></div></div>${j}`;
+    case "summary": return `${k}<h2>${esc(s.title)}</h2><div class="card"><div class="grid">${(s.stats || []).map(x =>
+      `<div><b>${fmt(x.value)}</b><small>${esc(x.label)}</small></div>`).join("")}</div>
+      ${s.top ? `<div><div class="kicker">${esc(s.top.title)}</div><ol>${s.top.items.map(t => `<li>${esc(t)}</li>`).join("")}</ol></div>` : ""}</div>
+      ${s.footer ? `<div class="meta">${esc(s.footer)}</div>` : ""}`;
+    default: return `${k}<h2>${esc(s.title)}</h2>${j}`;
+  }
+}
+
+const track = document.getElementById("track"), bars = document.getElementById("bars"), phone = document.getElementById("phone");
+const slides = (DATA && DATA.slides) || [{ type: "cover", kicker: "No data", title: "Run the skill first", sub: "The build script fills this deck." }];
+const themeOf = (s, i) => THEMES[s.theme] || THEMES[ORDER[i % ORDER.length]];
+slides.forEach((s, i) => {
+  const t = themeOf(s, i);
+  const el = document.createElement("section");
+  el.className = `slide t-${s.type}`;
+  el.setAttribute("aria-label", `Slide ${i + 1} of ${slides.length}`);
+  el.style.cssText = `--bg:${t.bg};--fg:${t.fg};--ac:${t.ac};--chip:${t.dark ? "rgba(255,255,255,.09)" : "rgba(0,0,0,.07)"}`;
+  el.innerHTML = (["meme", "top5", "feed", "summary"].includes(s.type) ? "" : dotField(i)) + body(s);
+  track.appendChild(el);
+  bars.insertAdjacentHTML("beforeend", "<span><i></i></span>");
+});
+const els = [...track.children], barEls = [...bars.children];
+let cur = 0, paused = false, t0 = performance.now();
+
+function dur(i) { const s = slides[i]; return (s.duration || ({ top5: 9, summary: 10, suspense: 10, meme: 9, feed: 10 }[s.type] || 7)) * 1000; }
+function chrome(i) {
+  const t = themeOf(slides[i], i);
+  phone.style.setProperty("--ui", t.dark ? "#F4F2F0" : "#222121");
+  phone.style.setProperty("--ui-dim", t.dark ? "rgba(244,242,240,.3)" : "rgba(34,33,33,.25)");
+  phone.style.setProperty("--ui-chip", t.dark ? "rgba(255,255,255,.12)" : "rgba(0,0,0,.08)");
+  const src = t.dark ? A.logoWhite : A.logo; if (src) document.getElementById("logo").src = src;
+}
+function countUp(el) {
+  const target = +el.dataset.count; if (!target || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const pre = el.textContent.match(/^\D*/)[0], suf = el.textContent.match(/\D*$/)[0], st = performance.now();
+  const step = n => { const p = Math.min(1, (n - st) / 1400), e = 1 - Math.pow(1 - p, 3);
+    el.textContent = pre + Math.round(target * e).toLocaleString("en-GB") + suf; if (p < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+function activate(i) {
+  if (i === cur && els[i].classList.contains("on")) return;
+  els[cur].classList.remove("on");
+  cur = i; t0 = performance.now();
+  const el = els[i]; void el.offsetWidth; el.classList.add("on");
+  el.querySelectorAll("[data-count]").forEach(countUp);
+  if (el.classList.contains("t-suspense") && !el.classList.contains("revealed")) setTimeout(() => cur === i && el.classList.add("revealed"), 4200);
+  barEls.forEach((b, j) => { b.classList.toggle("done", j < i); b.firstChild.style.width = j < i ? "100%" : "0"; });
+  document.getElementById("count").textContent = `${i + 1} / ${els.length}`;
+  chrome(i);
+}
+function go(i) { i = Math.max(0, Math.min(els.length - 1, i)); els[i].scrollIntoView({ behavior: "smooth", inline: "start", block: "nearest" }); activate(i); }
+function tick(n) {
+  if (!paused) {
+    const p = Math.min(1, (n - t0) / dur(cur));
+    barEls[cur].firstChild.style.width = p * 100 + "%";
+    if (p >= 1 && cur < els.length - 1) go(cur + 1);
+  } else t0 = n - (parseFloat(barEls[cur].firstChild.style.width) || 0) / 100 * dur(cur);
+  requestAnimationFrame(tick);
+}
+const io = new IntersectionObserver(es => es.forEach(e => { if (e.intersectionRatio > .6) activate(els.indexOf(e.target)); }), { root: track, threshold: [.6] });
+els.forEach(el => io.observe(el));
+document.getElementById("prev").onclick = () => go(cur - 1);
+document.getElementById("next").onclick = () => go(cur + 1);
+const pb = document.getElementById("pause");
+pb.onclick = () => { paused = !paused; pb.textContent = paused ? "Play" : "Pause"; pb.setAttribute("aria-label", paused ? "Resume autoplay" : "Pause autoplay"); };
+track.addEventListener("click", e => {
+  const sus = e.target.closest(".t-suspense");
+  if (sus && !sus.classList.contains("revealed")) { sus.classList.add("revealed"); return; }
+  if (e.target.closest("button")) return;
+  const r = track.getBoundingClientRect(); go(e.clientX - r.left < r.width * .3 ? cur - 1 : cur + 1);
+});
+addEventListener("keydown", e => {
+  if (e.key === "ArrowRight") go(cur + 1); else if (e.key === "ArrowLeft") go(cur - 1);
+  else if (e.key === " ") { e.preventDefault(); pb.click(); }
+});
+activate(0); els[0].classList.add("on"); chrome(0); requestAnimationFrame(tick);
+</script>

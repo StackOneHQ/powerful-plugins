@@ -310,6 +310,27 @@
       }
     },
     {
+      "name": "agent-wrapped",
+      "source": "./plugins/productivity/agent-wrapped",
+      "description": "Turn a year of coding with Claude Code and Pi into a Spotify-Wrapped-style interactive HTML story deck and 2x PNG share cards, with big numbers, top 5s, drumroll reveals and real meme templates.",
+      "category": "productivity",
+      "tags": [
+        "wrapped",
+        "recap",
+        "stats",
+        "analytics",
+        "pi",
+        "claude-code",
+        "memes",
+        "share-cards"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "StackOne",
+        "url": "https://github.com/StackOneHQ"
+      }
+    },
+    {
       "name": "workday-flex-credits",
       "source": "./plugins/calculators/workday-flex-credits",
       "description": "Forecasts Workday Flex Credit use and cost month by month for AI agents and integrations, from your Platform Consumption Console, order form or estimates, and writes a spreadsheet and a report.",
