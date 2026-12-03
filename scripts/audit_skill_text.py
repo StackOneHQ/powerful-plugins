@@ -1084,20 +1084,23 @@ def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, in
         for begin, end in zip(begins, ends, strict=True):
             command = line[begin:end]
             stop = offset + begin + len(command.rstrip())
-            sent = False
             # `reach` ends at a substitution around the downloader, or runs past the split
-            # when one among its arguments holds a break (`` curl x/`a; b` ``).
+            # when one among its arguments holds a break (`` curl x/`a; b` ``). A disguised
+            # send is looked for only past every send already judged trusted.
+            rest: int | None = begin
             for transfer, reach in _sends_in(sending, begin, end, code):
-                sent = True
                 tool = transfer.group("tool").lower()
                 proxied = proxy_at < offset + transfer.start()
                 if proxied or not _sends_only_to_trusted(line[transfer.end() : reach], tool, domains):
                     stop = max(stop, offset + reach)
                     hits.append((offset + transfer.start(), stop, line[transfer.start() : reach]))
+                    rest = None
                     break
-            if not sent and _hidden_send(command, code, hiding, begin):
-                start = len(command) - len(command.lstrip())
-                hits.append((offset + begin + start, stop, command.strip()))
+                rest = reach if reach < end else None
+            if rest is not None and _hidden_send(line[rest:end], code, hiding, rest):
+                hidden = line[rest:end]
+                start = rest + len(hidden) - len(hidden.lstrip())
+                hits.append((offset + start, stop, hidden.strip()))
     return hits
 
 
