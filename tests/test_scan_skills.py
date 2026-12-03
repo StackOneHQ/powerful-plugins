@@ -502,6 +502,48 @@ class ChangedSkillSelectionTests(unittest.TestCase):
                 ["codex-compat/external/skills/external"],
             )
 
+    def test_changed_mode_scans_a_skill_whose_path_git_would_quote(self) -> None:
+        scanner = Path(__file__).resolve().parents[1] / "scripts" / "scan-skills.sh"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._git(root, "init")
+            self._git(root, "config", "user.email", "tests@example.com")
+            self._git(root, "config", "user.name", "Tests")
+            (root / "README.md").write_text("initial\n")
+            self._git(root, "add", ".")
+            self._git(root, "commit", "-m", "initial")
+            base = self._git(root, "rev-parse", "HEAD").stdout.strip()
+
+            skill = root / "plugins" / "example" / "skills" / 'a"b\\c'
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("---\nname: quoted\ndescription: Quoted path.\n---\n")
+            self._git(root, "add", ".")
+            self._git(root, "commit", "-m", "add quoted skill")
+
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            fake_scanner = fake_bin / "skillspector"
+            fake_scanner.write_text(self.LOGGING_SCANNER)
+            fake_scanner.chmod(0o755)
+            scan_log = root / "scanned.txt"
+            environment = os.environ.copy()
+            environment["PATH"] = f"{fake_bin}:{environment['PATH']}"
+            environment["SCAN_LOG"] = str(scan_log)
+
+            completed = subprocess.run(
+                ["bash", str(scanner), "changed", base],
+                cwd=root,
+                env=environment,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertEqual(
+                scan_log.read_text().splitlines(), ['plugins/example/skills/a"b\\c']
+            )
+
     def test_only_exact_reviewed_skill_rule_pairs_can_waive_high_risk(self) -> None:
         scanner = Path(__file__).resolve().parents[1] / "scripts" / "scan-skills.sh"
         with tempfile.TemporaryDirectory() as directory:

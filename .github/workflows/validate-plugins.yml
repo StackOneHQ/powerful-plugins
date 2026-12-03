@@ -96,6 +96,14 @@ jobs:
         # Passes without network access while the catalog has no external plugins.
         run: python scripts/validate_external_sources.py --jobs 4
 
+      - name: Audit the instructions this repository's plugins give the agent
+        # Guardrail evasion, pipe-to-shell and unauditable files fail; the other rules annotate the pull request.
+        # A pull request audits the plugins it changes, including the runs Sync Codex Plugins
+        # dispatches for one (which have no GITHUB_BASE_REF); main audits them all.
+        env:
+          AUDIT_BASE: ${{ github.base_ref || (inputs.pr_number && 'main') || '' }}
+        run: python scripts/audit_skill_text.py --catalog . ${AUDIT_BASE:+--base "origin/$AUDIT_BASE"}
+
       - name: Validate shell scripts
         run: |
           shellcheck --version
