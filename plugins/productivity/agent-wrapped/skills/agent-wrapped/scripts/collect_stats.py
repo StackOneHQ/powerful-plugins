@@ -68,6 +68,7 @@ def collect_claude(claude_dir, year_str):
     agents = C(); hours = C(); weekdays = C(); days = C(); mcp_servers = C()
     sessions = {}; seen_msg = set(); transcript_days = set(); cost = {}; titles = {}
     lines_added = lines_removed = interrupts = subagent_files = errors = filtered_spam = 0
+    years = tuple(str(int(year_str) + d) for d in (-1, 0, 1))
 
     for f in glob.glob(os.path.join(claude_dir, "projects", "**", "*.jsonl"), recursive=True):
         is_sub = "/subagents/" in f
@@ -78,8 +79,10 @@ def collect_claude(claude_dir, year_str):
         except OSError:
             continue
         for line in fh:
-            # timestamp sits after the message body, so search the whole line, not a prefix
-            if year_str not in line and '"cost-state"' not in line[:60] and '"ai-title"' not in line[:60]:
+            # Cheap prefilter before parsing. The timestamp sits after the message body, so search
+            # the whole line, and accept the neighbouring years: a UTC timestamp on 31 December or
+            # 1 January can fall in the requested year in the user's local time.
+            if not any(y in line for y in years) and '"cost-state"' not in line[:60] and '"ai-title"' not in line[:60]:
                 continue
             try:
                 d = json.loads(line)

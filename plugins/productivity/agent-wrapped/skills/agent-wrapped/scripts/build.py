@@ -145,32 +145,69 @@ def render(tpl, data, extra_css=""):
     return out.replace("</style>", "</style>" + extra_css, 1) if extra_css else out
 
 
-# Only fields the template renders reach the HTML, so stray notes or raw tool output in
-# slides.json never end up readable in the page source.
+# Only what the template draws reaches the HTML, so stray notes, raw tool output, fields meant
+# for another slide type or a sixth top-5 item never end up readable in the page source.
 TOP_KEYS = ("title", "brand", "slides", "themeOffset")
-SLIDE_KEYS = {
-    "type", "theme", "kicker", "joke", "duration", "title", "sub", "value", "prefix", "suffix", "label",
-    "items", "setup", "reveal", "labels", "values", "highlight", "axis", "quote", "meta", "name",
-    "monogram", "tagline", "traits", "template", "texts", "fontScale", "posts", "left", "right",
-    "stats", "top", "footer",
+SCALAR = (str, int, float, bool)
+
+
+def _scalar(v):
+    return v if isinstance(v, SCALAR) else None
+
+
+def _scalars(cap=None):
+    return lambda v: [x for x in v if isinstance(x, SCALAR)][:cap] if isinstance(v, list) else None
+
+
+def _obj(*keys):
+    return lambda v: {k: v[k] for k in keys if isinstance(v.get(k), SCALAR)} if isinstance(v, dict) else None
+
+
+def _objs(*keys, cap=None):
+    one = _obj(*keys)
+    return lambda v: [one(x) or {} for x in v[:cap]] if isinstance(v, list) else None
+
+
+def _top(v):
+    if not isinstance(v, dict):
+        return None
+    out = {k: f(v[k]) for k, f in (("title", _scalar), ("items", _scalars())) if k in v}
+    return {k: x for k, x in out.items() if x is not None}
+
+
+S = _scalar
+COMMON = {"type": S, "theme": S, "kicker": S, "duration": S}
+TYPE_FIELDS = {
+    "cover": {"title": S, "sub": S},
+    "stat": {"prefix": S, "value": S, "suffix": S, "label": S, "joke": S},
+    "top5": {"title": S, "items": _objs("name", "value", "note", cap=5), "joke": S},
+    "suspense": {"setup": S, "reveal": S, "label": S, "joke": S},
+    "bars": {"title": S, "values": _scalars(), "labels": _scalars(), "axis": _scalars(), "highlight": S, "joke": S},
+    "quote": {"quote": S, "meta": S, "joke": S},
+    "feed": {"title": S, "posts": _objs("text", "meta", cap=4), "joke": S},
+    "persona": {"monogram": S, "name": S, "tagline": S, "traits": _scalars(), "joke": S},
+    "meme": {"title": S, "template": S, "texts": _scalars(), "fontScale": S, "joke": S},
+    "versus": {"title": S, "left": _obj("value", "label"), "right": _obj("value", "label"), "joke": S},
+    "summary": {"title": S, "stats": _objs("value", "label"), "top": _top, "footer": S},
 }
-NESTED_KEYS = {"name", "value", "note", "text", "meta", "label", "title", "items"}
+DEFAULT_FIELDS = {"title": S, "joke": S}
 
 
-def _prune(v):
-    if isinstance(v, dict):
-        return {k: _prune(x) for k, x in v.items() if k in NESTED_KEYS}
-    if isinstance(v, list):
-        return [_prune(x) for x in v]
-    return v
+def project_slide(s):
+    fields = {**COMMON, **TYPE_FIELDS.get(s.get("type"), DEFAULT_FIELDS)}
+    out = {}
+    for k, f in fields.items():
+        v = f(s[k]) if k in s else None
+        if v is not None:
+            out[k] = v
+    return out
 
 
 def project(data):
     out = {k: data[k] for k in TOP_KEYS if k in data}
     slides = out.get("slides")
     if isinstance(slides, list):
-        out["slides"] = [{k: _prune(v) for k, v in s.items() if k in SLIDE_KEYS} if isinstance(s, dict) else s
-                         for s in slides]
+        out["slides"] = [project_slide(s) for s in slides if isinstance(s, dict)]
     return out
 
 

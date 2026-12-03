@@ -114,8 +114,12 @@ class AgentWrappedBuildTests(unittest.TestCase):
         deck = _deck(raw_tool_output="private-notes-top", themeOffset=2)
         slides = deck["slides"]
         assert isinstance(slides, list)
-        slides.append({"type": "top5", "title": "t", "debug": "private-notes-slide",
-                       "items": [{"name": "a", "value": 1, "source": "private-notes-item"}]})
+        items = [{"name": "a", "value": 1, "source": "private-notes-item"}]
+        items += [{"name": f"n{i}", "value": i} for i in range(4)] + [{"name": "private-notes-sixth", "value": 0}]
+        slides.append({"type": "top5", "title": "t", "debug": "private-notes-slide", "items": items})
+        slides.append({"type": "cover", "title": "c", "items": [{"name": "private-notes-other-type"}]})
+        slides.append({"type": "feed", "title": "f", "posts": [{"text": f"p{i}"} for i in range(4)]
+                       + [{"text": "private-notes-fifth-post"}]})
         result, html = self._build(deck)
         self.assertEqual(result.returncode, 0, result.stderr)
         assert html is not None
@@ -241,13 +245,14 @@ class DetectSourcesTests(unittest.TestCase):
             '# """\n[mcp_servers.real]\ncommand = "runner # not a comment"\n'
             'env = { PRIVATE = """\n[mcp_servers.leaked]\n""" }\n'
             "y = \'\'\'\n[mcp_servers.inlit]\n\'\'\'\n[mcp_servers.after]\n"
+            "[mcp_servers.'lit']\n[ mcp_servers . spaced ]\n[mcp_servers.\"acme.chat\"]\n[mcp_servers.after.env]\n"
         )
         result = subprocess.run(
             [sys.executable, "-c", script, str(SCRIPTS / "detect_sources.py")],
             input=toml, capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "['real', 'after']")
+        self.assertEqual(result.stdout.strip(), "['real', 'after', 'lit', 'spaced', 'acme.chat']")
 
 
 class CollectStatsTests(unittest.TestCase):
@@ -278,6 +283,29 @@ class CollectStatsTests(unittest.TestCase):
         self.assertEqual(data["claude"]["totals"]["tool_calls"], 1)
         self.assertEqual(data["combined"]["tokens_fresh"], 15)
         self.assertEqual(data["combined"]["tokens_total"], 1015)
+
+    def test_utc_new_year_eve_counts_in_local_year(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            proj = Path(home, ".claude", "projects", "p")
+            proj.mkdir(parents=True)
+            call = {"type": "tool_use", "name": "Bash", "input": {}}
+            records = [
+                {"type": "assistant", "sessionId": "s", "requestId": f"r{i}",
+                 "message": {"id": f"m{i}", "model": "m", "content": [call],
+                             "usage": {"input_tokens": 1, "output_tokens": 1}},
+                 "timestamp": ts}
+                for i, ts in enumerate(["2025-12-31T12:30:00Z", "2026-12-31T12:30:00Z"])
+            ]
+            (proj / "s.jsonl").write_text("\n".join(json.dumps(r) for r in records) + "\n")
+            out = Path(home, "agent.json")
+            env = {**os.environ, "HOME": home, "TZ": "Pacific/Kiritimati"}  # UTC+14
+            result = subprocess.run(
+                [sys.executable, str(SCRIPTS / "collect_stats.py"), "--year", "2026", "--out", str(out)],
+                capture_output=True, text=True, env=env, cwd=home,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = json.loads(out.read_text())
+        self.assertEqual(data["claude"]["totals"]["tool_calls"], 1)  # the 2025 UTC call is 2026 locally
 
 
 if __name__ == "__main__":

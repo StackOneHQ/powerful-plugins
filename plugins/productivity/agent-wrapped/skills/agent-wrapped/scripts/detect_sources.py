@@ -80,11 +80,17 @@ def codex_server_names(text):
     names, state = [], None
     for line in text.splitlines():
         if state is None:
-            m = re.fullmatch(r"\s*\[mcp_servers\.(\"?)([A-Za-z0-9_.-]+)\1\]\s*(#.*)?", line)
-            if m and "." not in m.group(2):
-                names.append(m.group(2))
+            m = SERVER_HEADER.fullmatch(line)
+            if m:
+                names.append(next(g for g in m.groups() if g is not None))
         state = _toml_scan(line, state)
     return names
+
+
+# [mcp_servers.<name>] with a bare, "basic" or 'literal' key and the whitespace TOML allows.
+# A deeper table such as [mcp_servers.x.env] does not match. Escaped basic keys are skipped.
+SERVER_HEADER = re.compile(
+    r"""\s*\[\s*mcp_servers\s*\.\s*(?:"([^"\\]+)"|'([^']+)'|([A-Za-z0-9_-]+))\s*\]\s*(?:#.*)?""")
 
 
 def _toml_scan(line, state):
