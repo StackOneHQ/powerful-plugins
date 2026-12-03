@@ -1,0 +1,112 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "plugins" / "productivity" / "work-wrapped" / "skills" / "work-wrapped" / "scripts"
+FAKE_SECRET = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+
+
+def _deck(**extra: object) -> dict[str, object]:
+    deck: dict[str, object] = {
+        "title": "Sam's Acme Wrapped 2026",
+        "brand": {"name": "Acme", "accent": "#FF5A1F"},
+        "slides": [
+            {"type": "cover", "title": "Your 2026 Acme Wrapped", "sub": "412 days in"},
+            {"type": "stat", "value": 1234, "label": "messages sent", "joke": "Mostly lgtm."},
+            {"type": "meme", "template": "drake", "texts": ["meetings", "async docs"]},
+        ],
+    }
+    deck.update(extra)
+    return deck
+
+
+class WorkWrappedBuildTests(unittest.TestCase):
+    def _build(self, deck: dict[str, object], *args: str) -> tuple[subprocess.CompletedProcess[str], str | None]:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "slides.json"
+            src.write_text(json.dumps(deck))
+            out = Path(tmp) / "deck.html"
+            result = subprocess.run(
+                [sys.executable, str(SCRIPTS / "build.py"), str(src), str(out), *args],
+                capture_output=True, text=True, cwd=tmp,
+            )
+            return result, out.read_text() if out.exists() else None
+
+    def test_builds_branded_deck(self) -> None:
+        result, html = self._build(_deck())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        assert html is not None
+        self.assertIn('"accent": "#FF5A1F"', html)
+        self.assertIn("data:image/jpeg;base64,", html)
+        self.assertNotIn("/*__DATA__*/null", html)
+
+    def test_drops_invalid_accent(self) -> None:
+        result, html = self._build(_deck(brand={"name": "Acme", "accent": "red;background:url(x)"}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        assert html is not None
+        self.assertNotIn("url(x)", html)
+
+    def test_refuses_email_and_token_without_echoing_them(self) -> None:
+        deck = _deck()
+        slides = deck["slides"]
+        assert isinstance(slides, list)
+        slides.append({"type": "quote", "quote": f"use {FAKE_SECRET}", "meta": "sam@acme.example"})
+        result, html = self._build(deck)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIsNone(html)
+        self.assertIn("slides[3].quote", result.stderr)
+        self.assertIn("slides[3].meta", result.stderr)
+        self.assertNotIn(FAKE_SECRET, result.stderr + result.stdout)
+        self.assertNotIn("sam@acme.example", result.stderr + result.stdout)
+
+    def test_rejects_logo_that_is_not_an_image(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "logo.svg"
+            fake.write_text("SECRET=hunter2\n")
+            result, html = self._build(_deck(), "--logo", str(fake))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIsNone(html)
+        self.assertIn("does not match", result.stderr)
+
+    def test_unknown_meme_template_fails(self) -> None:
+        result, _ = self._build(_deck(slides=[{"type": "meme", "template": "../../../etc/passwd", "texts": []}]))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unknown meme templates", result.stderr)
+
+
+class DetectSourcesTests(unittest.TestCase):
+    def test_reports_names_and_categories_only(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            config = {
+                "mcpServers": {
+                    "slack": {"command": "npx", "env": {"SLACK_TOKEN": FAKE_SECRET}},
+                    "acme-gateway": {"url": f"https://gw.example/mcp?token={FAKE_SECRET}"},
+                },
+                "projects": {"/home/sam/private-project": {"mcpServers": {"linear": {"headers": {"Authorization": FAKE_SECRET}}}}},
+            }
+            Path(home, ".claude.json").write_text(json.dumps(config))
+            codex = Path(home, ".codex")
+            codex.mkdir()
+            (codex / "config.toml").write_text(f'[mcp_servers.google-calendar]\ncommand = "x"\nenv = {{ KEY = "{FAKE_SECRET}" }}\n')
+            env = {**os.environ, "HOME": home}
+            result = subprocess.run(
+                [sys.executable, str(SCRIPTS / "detect_sources.py"), "--year", "2026"],
+                capture_output=True, text=True, env=env, cwd=home,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(FAKE_SECRET, result.stdout)
+        self.assertNotIn("private-project", result.stdout)
+        cats = json.loads(result.stdout)["by_category"]
+        self.assertEqual([s["name"] for s in cats["chat"]], ["slack"])
+        self.assertEqual([s["name"] for s in cats["tickets"]], ["linear"])
+        self.assertEqual([s["name"] for s in cats["calendar"]], ["google-calendar"])
+        self.assertEqual([s["name"] for s in cats["unknown"]], ["acme-gateway"])
+
+
+if __name__ == "__main__":
+    unittest.main()

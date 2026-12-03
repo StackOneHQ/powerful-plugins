@@ -107,6 +107,9 @@
     "plugins/productivity/turn-vault/.codex/skills/codex-log/SKILL.md",
     "plugins/productivity/turn-vault/.codex/skills/codex-log/agents/openai.yaml",
     "plugins/productivity/turn-vault/.codex/skills/turn-vault/SKILL.md",
-    "plugins/productivity/turn-vault/.codex/skills/turn-vault/agents/openai.yaml"
+    "plugins/productivity/turn-vault/.codex/skills/turn-vault/agents/openai.yaml",
+    "plugins/productivity/work-wrapped/.codex-plugin/plugin.json",
+    "plugins/productivity/work-wrapped/.codex/skills/work-wrapped/SKILL.md",
+    "plugins/productivity/work-wrapped/.codex/skills/work-wrapped/agents/openai.yaml"
   ]
 }

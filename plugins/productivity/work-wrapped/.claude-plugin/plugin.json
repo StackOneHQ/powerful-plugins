@@ -1,0 +1,13 @@
+{
+  "name": "work-wrapped",
+  "description": "Spotify-Wrapped-style year in review of your year at work, for any company: detects your connected work tools, asks a short quiz, reads them read-only and builds a branded HTML story deck of top 5s, real memes and drumroll reveals.",
+  "version": "1.0.0",
+  "author": {
+    "name": "StackOne",
+    "url": "https://github.com/StackOneHQ"
+  },
+  "homepage": "https://github.com/StackOneHQ/powerful-plugins",
+  "repository": "https://github.com/StackOneHQ/powerful-plugins",
+  "license": "MIT",
+  "keywords": ["wrapped", "year-in-review", "recap", "team", "fun", "memes", "share-cards"]
+}

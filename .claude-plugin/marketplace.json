@@ -331,6 +331,26 @@
       }
     },
     {
+      "name": "work-wrapped",
+      "source": "./plugins/productivity/work-wrapped",
+      "description": "Spotify-Wrapped-style year in review of your year at work, for any company: detects your connected work tools, asks a short quiz, reads them read-only and builds a branded HTML story deck of top 5s, real memes and drumroll reveals.",
+      "category": "productivity",
+      "tags": [
+        "wrapped",
+        "year-in-review",
+        "recap",
+        "team",
+        "fun",
+        "memes",
+        "share-cards"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "StackOne",
+        "url": "https://github.com/StackOneHQ"
+      }
+    },
+    {
       "name": "workday-flex-credits",
       "source": "./plugins/calculators/workday-flex-credits",
       "description": "Forecasts Workday Flex Credit use and cost month by month for AI agents and integrations, from your Platform Consumption Console, order form or estimates, and writes a spreadsheet and a report.",

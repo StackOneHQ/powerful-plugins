@@ -1,0 +1,36 @@
+{
+  "name": "work-wrapped",
+  "version": "1.0.0",
+  "description": "Spotify-Wrapped-style year in review of your year at work, for any company: detects your connected work tools, asks a short quiz, reads them read-only and builds a branded HTML story deck of top 5s, real memes and drumroll reveals.",
+  "author": {
+    "name": "StackOne",
+    "url": "https://github.com/StackOneHQ"
+  },
+  "homepage": "https://github.com/StackOneHQ/powerful-plugins",
+  "repository": "https://github.com/StackOneHQ/powerful-plugins",
+  "interface": {
+    "displayName": "Work Wrapped",
+    "shortDescription": "Spotify-Wrapped-style year in review of your year at work, for any company: detects your connected work tools, asks a…",
+    "longDescription": "Spotify-Wrapped-style year in review of your year at work, for any company: detects your connected work tools, asks a short quiz, reads them read-only and builds a branded HTML story deck of top 5s, real memes and drumroll reveals.",
+    "developerName": "StackOne",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive"
+    ],
+    "websiteURL": "https://github.com/StackOneHQ/powerful-plugins",
+    "defaultPrompt": [
+      "Use Work Wrapped to run this workflow."
+    ]
+  },
+  "license": "MIT",
+  "keywords": [
+    "wrapped",
+    "year-in-review",
+    "recap",
+    "team",
+    "fun",
+    "memes",
+    "share-cards"
+  ],
+  "skills": "./.codex/skills/"
+}

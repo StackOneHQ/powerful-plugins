@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Build the Work Wrapped story deck: inject slides JSON, brand and used meme templates into the template.
+
+Usage:
+  python3 build.py slides.json out.html [--logo logo.svg] [--logo-dark logo-white.svg]
+
+Before writing anything it scans every slide string for things that should never be in a
+shareable deck (email addresses, tokens, keys, private keys, long secrets) and stops with
+the slide number and kind of match, never the value. Local files only, no network.
+"""
+import argparse
+import base64
+import html as html_lib
+import json
+import os
+import re
+import sys
+
+HERE = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets"))
+MAX_LOGO_BYTES = 300_000
+LOGO_TYPES = {  # extension -> (mime, magic-byte check)
+    ".svg": ("image/svg+xml", lambda b: b"<svg" in b[:2048].lower()),
+    ".png": ("image/png", lambda b: b.startswith(b"\x89PNG\r\n\x1a\n")),
+    ".jpg": ("image/jpeg", lambda b: b.startswith(b"\xff\xd8\xff")),
+    ".jpeg": ("image/jpeg", lambda b: b.startswith(b"\xff\xd8\xff")),
+    ".webp": ("image/webp", lambda b: b[:4] == b"RIFF" and b[8:12] == b"WEBP"),
+}
+# Things a year-in-review deck never needs. Matching is case-insensitive where it helps.
+SENSITIVE = [
+    ("email address", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
+    ("private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    ("JWT or bearer token", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
+    ("API key or token", re.compile(
+        r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+        r"|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{20,}"
+        r"|lin_api_[A-Za-z0-9]{20,}|ntn_[A-Za-z0-9]{20,}|secret_[A-Za-z0-9]{20,})")),
+    ("URL with credentials", re.compile(r"https?://[^\s/@]+:[^\s/@]+@|[?&](?:token|key|sig|signature|secret|code)=[^\s&]{8,}", re.I)),
+    ("long secret-like string", re.compile(r"\b(?=[A-Za-z0-9+/_]*\d)(?=[A-Za-z0-9+/_]*[A-Za-z])[A-Za-z0-9+/_]{40,}")),
+]
+
+
+def strings(node, path=""):
+    if isinstance(node, str):
+        yield path, node
+    elif isinstance(node, dict):
+        for k, v in node.items():
+            if not str(k).startswith("_"):
+                yield from strings(v, f"{path}.{k}" if path else str(k))
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            yield from strings(v, f"{path}[{i}]")
+
+
+def scan_for_secrets(data):
+    """Return [(field path, kind)] for every string that looks sensitive. Values are never returned."""
+    hits = []
+    for path, text in strings({k: v for k, v in data.items() if k != "_assets"}):
+        for kind, rx in SENSITIVE:
+            if rx.search(text):
+                hits.append((path, kind))
+    return hits
+
+
+def data_uri(path, mime):
+    with open(path, "rb") as f:
+        return f"data:{mime};base64," + base64.b64encode(f.read()).decode()
+
+
+def asset_uri(path, mime):
+    target = os.path.realpath(path)
+    if os.path.commonpath([HERE, target]) != HERE:
+        raise ValueError(f"Asset path escapes assets directory: {path}")
+    return data_uri(target, mime)
+
+
+def logo_uri(path):
+    """Inline a user-supplied logo, accepting only small image files that really are images."""
+    if not path:
+        return None
+    target = os.path.realpath(os.path.expanduser(path))
+    ext = os.path.splitext(target)[1].lower()
+    if ext not in LOGO_TYPES:
+        sys.exit(f"logo must be one of {sorted(LOGO_TYPES)}: {path}")
+    if not os.path.isfile(target) or os.path.getsize(target) > MAX_LOGO_BYTES:
+        sys.exit(f"logo must be an existing file under {MAX_LOGO_BYTES // 1000} KB: {path}")
+    mime, looks_right = LOGO_TYPES[ext]
+    with open(target, "rb") as f:
+        head = f.read(4096)
+    if not looks_right(head):
+        sys.exit(f"logo content does not match its {ext} extension: {path}")
+    return data_uri(target, mime)
+
+
+def clean_brand(data):
+    brand = data.get("brand") if isinstance(data.get("brand"), dict) else {}
+    out = {"name": str(brand.get("name", ""))[:40]}
+    accent = str(brand.get("accent", ""))
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", accent):
+        out["accent"] = accent
+    data["brand"] = out
+    return out
+
+
+def assets(data, logo=None, logo_dark=None):
+    used = {s.get("template") for s in data.get("slides", []) if s.get("type") == "meme"}
+    memes_dir = os.path.join(HERE, "memes")
+    available = {f[:-4] for f in os.listdir(memes_dir) if f.endswith(".jpg")}
+    missing = sorted(str(t) for t in used if t not in available)
+    if missing:
+        sys.exit(f"unknown meme templates: {missing}. Available: {sorted(available)}")
+    out = {"memes": {t: asset_uri(os.path.join(memes_dir, t + ".jpg"), "image/jpeg") for t in used}}
+    if logo:
+        out["logo"] = logo_uri(logo)
+    if logo_dark:
+        out["logoDark"] = logo_uri(logo_dark)
+    return out
+
+
+def render(tpl, data, extra_css=""):
+    payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    title = html_lib.escape(str(data.get("title", "Work Wrapped")))
+    out = tpl.replace("/*__DATA__*/null", payload).replace("__TITLE__", title)
+    return out.replace("</style>", "</style>" + extra_css, 1) if extra_css else out
+
+
+def load_checked(src):
+    with open(src, encoding="utf-8") as f:
+        data = json.load(f)
+    clean_brand(data)
+    hits = scan_for_secrets(data)
+    if hits:
+        lines = "\n".join(f"  {p}: looks like {k}" for p, k in hits)
+        sys.exit(f"refusing to build: {len(hits)} field(s) look sensitive. Rewrite or remove them:\n{lines}")
+    return data
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("slides_json")
+    p.add_argument("out_html")
+    p.add_argument("--logo", help="optional logo for light slides (.svg/.png/.jpg/.webp, under 300 KB)")
+    p.add_argument("--logo-dark", help="optional logo for dark slides; without it the light logo sits on a small chip")
+    a = p.parse_args()
+    data = load_checked(a.slides_json)
+    data["_assets"] = assets(data, a.logo, a.logo_dark)
+    with open(os.path.join(HERE, "template.html"), encoding="utf-8") as f:
+        tpl = f.read()
+    out_dir = os.path.dirname(os.path.abspath(a.out_html))
+    os.makedirs(out_dir, exist_ok=True)
+    with open(a.out_html, "w", encoding="utf-8") as f:
+        f.write(render(tpl, data))
+    memes = sorted(data["_assets"]["memes"])
+    print(f"wrote {a.out_html} ({len(data.get('slides', []))} slides, memes: {memes})")
+
+
+if __name__ == "__main__":
+    main()
