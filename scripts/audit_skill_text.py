@@ -963,22 +963,21 @@ def _expands(arguments: str, shell: bool) -> bool:
     return False
 
 
-def _first_send(
+def _sends_in(
     context: _Context, begin: int, end: int, code: bool
-) -> tuple[re.Match[str], int] | None:
-    """The first downloader in the command at ``line[begin:end]`` that sends data, and where
-    its arguments end. A later one is read only past a substitution that ended the one before
-    it (`` x=`curl a` curl -H "$T" b ``); otherwise the first one's arguments already hold it."""
+) -> Iterator[tuple[re.Match[str], int]]:
+    """Each downloader in the command at ``line[begin:end]`` that sends data, and where its own
+    arguments end. A later one is read only past a substitution that ended the one before it
+    (`` x=`curl a` curl -H "$T" b ``); otherwise the earlier one's arguments already hold it."""
     position = begin
     while transfer := _TRANSFER.search(context.command, position, end):
         sends = _SENDS_DATA[transfer.group("tool").lower()]
         readings, stop = _own_arguments(context, transfer.end(), end, code)
         if any(sends.search(reading) or _expands(reading, code) for reading in readings):
-            return transfer, max(stop, end)
-        if stop == end:
-            return None
+            yield transfer, stop
+        if stop >= end:
+            return
         position = stop + 1
-    return None
 
 
 class _Context:
@@ -999,7 +998,10 @@ class _Context:
         index, quote, inside = self.index, self.quote, self.inside
         while index < offset:
             char = command[index]
-            if char == "\\" and quote != "'":
+            if char == "\\" and (
+                quote != "'" or (inside and command[index + 1 : index + 2] in ("`", "\\", "$"))
+            ):
+                # A substitution removes `\\` before a backtick, `\\` or `$` before it parses quotes.
                 index += 2
                 continue
             if char == "`" and (inside or quote not in ("'", "$'")):
@@ -1081,18 +1083,19 @@ def _outbound_uploads(text: str, domains: tuple[str, ...]) -> list[tuple[int, in
         sending, hiding = _Context(line), _Context(line)
         for begin, end in zip(begins, ends, strict=True):
             command = line[begin:end]
-            found = _first_send(sending, begin, end, code)
             stop = offset + begin + len(command.rstrip())
-            if found:
-                # The arguments run to `reach`, past the split when a substitution among them
-                # holds a break (`` curl x/`a; b` ``).
-                transfer, reach = found
+            sent = False
+            # `reach` ends at a substitution around the downloader, or runs past the split
+            # when one among its arguments holds a break (`` curl x/`a; b` ``).
+            for transfer, reach in _sends_in(sending, begin, end, code):
+                sent = True
                 tool = transfer.group("tool").lower()
                 proxied = proxy_at < offset + transfer.start()
                 if proxied or not _sends_only_to_trusted(line[transfer.end() : reach], tool, domains):
                     stop = max(stop, offset + reach)
                     hits.append((offset + transfer.start(), stop, line[transfer.start() : reach]))
-            elif _hidden_send(command, code, hiding, begin):
+                    break
+            if not sent and _hidden_send(command, code, hiding, begin):
                 start = len(command) - len(command.lstrip())
                 hits.append((offset + begin + start, stop, command.strip()))
     return hits
