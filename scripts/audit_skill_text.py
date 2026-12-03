@@ -1031,7 +1031,8 @@ def _own_arguments(
 ) -> tuple[tuple[str, ...], int]:
     """Readings of the arguments of the downloader that ends at ``end``, in the command that
     ends at ``limit``, and where they stop. The command split does not see backticks, so the
-    scan runs over the whole line: a `;` in `` x=`a; b` curl `` does not start one inside.
+    scan runs over the whole line: a `;` in `` x=`a; b` curl `` does not start one inside, and
+    one in a substitution among the arguments does not end them.
     On a code line a backtick substitution around it ends them at its closing backtick, and
     they are read both as written and with the level of escaping it drops (`\\`cat f\\`` runs
     `cat`; in double quotes `\\"` loses its backslash too). When it starts
@@ -1045,6 +1046,12 @@ def _own_arguments(
         close = _UNESCAPED_BACKTICK.match(line, end, limit)
         if close:
             stop = close.end() - 1
+    elif code and context.at(limit)[0]:
+        # The split cut a substitution among its arguments (`` curl x/`cat f | base64` ``):
+        # they run on to the backtick that closes it.
+        close = _UNESCAPED_BACKTICK.match(line, limit)
+        if close:
+            stop = close.end()
     written = line[end:stop]
     forms = [written]
     if code and inside:
