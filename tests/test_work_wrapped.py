@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -78,6 +79,34 @@ class WorkWrappedBuildTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unknown meme templates", result.stderr)
 
+    def test_rejects_non_numeric_chart_values(self) -> None:
+        payload = '"><img src=x onerror="document.body.dataset.pwned=1">'
+        result, html = self._build(_deck(slides=[{"type": "bars", "title": "t", "labels": ["a"], "values": [payload]}]))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIsNone(html)
+        self.assertIn("slides[0].values: looks like non-numeric chart data", result.stderr)
+
+    def test_scans_underscore_fields_and_keys_and_drops_input_assets(self) -> None:
+        deck = _deck(_note=f"use {FAKE_SECRET}")
+        deck[FAKE_SECRET] = "x"
+        result, html = self._build(deck)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIsNone(html)
+        self.assertIn("_note", result.stderr)
+        self.assertIn("<key>", result.stderr)
+        self.assertNotIn(FAKE_SECRET, result.stderr + result.stdout)
+        result, html = self._build(_deck(_assets={"logo": "javascript:alert(1)"}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        assert html is not None
+        self.assertNotIn("javascript:alert", html)
+
+    def test_long_strings_are_refused_quickly(self) -> None:
+        start = time.monotonic()
+        result, _ = self._build(_deck(title="a" * 200_000))
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("text over", result.stderr)
+
 
 class DetectSourcesTests(unittest.TestCase):
     def test_reports_names_and_categories_only(self) -> None:
@@ -106,6 +135,24 @@ class DetectSourcesTests(unittest.TestCase):
         self.assertEqual([s["name"] for s in cats["tickets"]], ["linear"])
         self.assertEqual([s["name"] for s in cats["calendar"]], ["google-calendar"])
         self.assertEqual([s["name"] for s in cats["unknown"]], ["acme-gateway"])
+
+    def test_codex_string_contents_never_become_server_names(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            codex = Path(home, ".codex")
+            codex.mkdir()
+            (codex / "config.toml").write_text(
+                '[mcp_servers.notion]\ncommand = "x"\nenv = { NOTE = """\n'
+                f'[mcp_servers.{FAKE_SECRET}]\n[mcp_servers.leaky]\n"""' + " }\n"
+            )
+            env = {**os.environ, "HOME": home}
+            result = subprocess.run(
+                [sys.executable, str(SCRIPTS / "detect_sources.py"), "--year", "2026"],
+                capture_output=True, text=True, env=env, cwd=home,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(FAKE_SECRET, result.stdout)
+        self.assertNotIn("leaky", result.stdout)
+        self.assertIn('"notion"', result.stdout)
 
 
 if __name__ == "__main__":

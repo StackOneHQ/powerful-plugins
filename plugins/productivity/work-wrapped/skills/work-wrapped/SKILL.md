@@ -16,8 +16,9 @@ never reads anyone else's private data.
 ## Boundaries
 
 - **Safe to do without asking:** run the bundled scripts, call read-only list, get and search
-  tools on the user's connected work tools, and write to a private work folder (default
-  `/tmp/work-wrapped/`, created with `mkdir -m 700`).
+  tools on the user's connected work tools, and write to a fresh private work folder made with
+  `mktemp -d` (called `$WORK` below). Never reuse a fixed path such as `/tmp/work-wrapped`, which
+  another user on the machine could create first.
 - **Never:** post, react, comment, create, update, assign, send or delete in any tool. If a
   tool's effect is unclear, skip it.
 - **Needs the user's yes in this session:** publishing or sharing the deck anywhere other
@@ -36,8 +37,8 @@ Run the detector, then look at your own tool list too, since it is the best evid
 is connected right now:
 
 ```bash
-mkdir -m 700 -p /tmp/work-wrapped
-python3 scripts/detect_sources.py --year <YEAR> --out /tmp/work-wrapped/sources.json
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/work-wrapped.XXXXXX")   # mode 700, new every run
+python3 scripts/detect_sources.py --year <YEAR> --out "$WORK/sources.json"
 ```
 
 It reports MCP server names by category (chat, tickets, code, calendar, meetings, docs, crm,
@@ -65,7 +66,7 @@ and the shared arc otherwise, and the company name from their tools.
 ## 3. Collect
 
 Briefs per category are in `references/sources.md`. Run `scripts/collect_stats.py --year <YEAR>
---out /tmp/work-wrapped/agent.json` for local agent history. When three or more sources need
+--out "$WORK/agent.json"` for local agent history. When three or more sources need
 paging through large APIs, run one background subagent per source in parallel, each writing
 one compact JSON file to the work folder and returning a summary under 200 words. Give each
 the read-only and untrusted-input rules above verbatim. With fewer sources, do it inline.
@@ -79,17 +80,18 @@ to their colour if given. Title: "<First name>'s <Company> Wrapped <YEAR>".
 ## 5. Build
 
 ```bash
-python3 scripts/build.py /tmp/work-wrapped/slides.json /tmp/work-wrapped/wrapped-<YEAR>.html [--logo path/to/logo.svg] [--logo-dark path/to/logo-white.svg]
+python3 scripts/build.py "$WORK/slides.json" "$WORK/wrapped-<YEAR>.html" [--logo path/to/logo.svg] [--logo-dark path/to/logo-white.svg]
 ```
 
-If the build refuses because a field looks sensitive, rewrite that field and build again.
+If the build refuses because a field looks sensitive or invalid (chart values must be numbers,
+strings stay under 2,000 characters), rewrite that field and build again.
 For share images (needs local Chrome or Chromium):
 
 ```bash
-python3 scripts/export_cards.py /tmp/work-wrapped/slides.json /tmp/work-wrapped/cards --slides 3:01-meetings,12:02-summary
+python3 scripts/export_cards.py "$WORK/slides.json" "$WORK/cards" --slides 3:01-meetings,12:02-summary
 ```
 
 Open the HTML if the user is on a desktop. Reply with the output path and three short bullets
 of highlights. If the host has a private-page tool (such as Claude artifacts), you may publish
-there privately; ask before making it shareable. Offer to delete `/tmp/work-wrapped/` when the
+there privately; ask before making it shareable. Offer to delete `$WORK` when the
 user is done, since it holds the summaries of their data.

@@ -60,15 +60,46 @@ def names_from_json(path, add, scope):
                 add(n, "project")
 
 
+def codex_server_names(text):
+    """Top-level [mcp_servers.<name>] table names. Uses tomllib when present (Python 3.11+); the
+    fallback only reads header lines outside multi-line strings, so string contents never count."""
+    try:
+        import tomllib  # type: ignore[import-not-found]
+    except ImportError:
+        tomllib = None
+    if tomllib is not None:
+        try:
+            servers = tomllib.loads(text).get("mcp_servers")
+        except tomllib.TOMLDecodeError:
+            return []
+        return list(servers) if isinstance(servers, dict) else []
+    names, in_ml = [], None
+    for line in text.splitlines():
+        for q in ('"""', "'''"):
+            if in_ml in (None, q) and line.count(q) % 2:
+                in_ml = None if in_ml else q
+        if in_ml is None:
+            m = re.fullmatch(r"\s*\[mcp_servers\.(\"?)([A-Za-z0-9_.-]+)\1\]\s*(#.*)?", line)
+            if m and "." not in m.group(2):
+                names.append(m.group(2))
+    return names
+
+
+def plausible_name(name):
+    """Server names are short labels. Anything long or token-shaped is dropped, never printed."""
+    return (isinstance(name, str) and 0 < len(name) <= 40
+            and not re.search(r"(?:sk-|gh[pousr]_|github_pat_|xox[a-z]-|AKIA|AIza|glpat-|lin_api_|ntn_|secret_)", name)
+            and not re.fullmatch(r"(?=.*\d)(?=.*[A-Za-z])[A-Za-z0-9_.-]{24,}", name))
+
+
 def names_from_codex(path, add):
     try:
         with open(path, encoding="utf-8") as f:
-            for line in f:
-                m = re.match(r"\s*\[mcp_servers\.\"?([A-Za-z0-9_.-]+)\"?\]", line)
-                if m:
-                    add(m.group(1), "codex")
-    except OSError:
+            text = f.read()
+    except (OSError, UnicodeDecodeError):
         return
+    for name in codex_server_names(text):
+        add(name, "codex")
 
 
 def usage_counts(claude_dir, year):
@@ -94,6 +125,8 @@ def main():
     servers = {}
 
     def add(name, scope):
+        if not plausible_name(name):
+            return
         s = servers.setdefault(name, {"name": name, "configured_in": set(), "calls_this_year": 0})
         s["configured_in"].add(scope)
 
@@ -101,6 +134,8 @@ def main():
     names_from_json(os.path.join(os.getcwd(), ".mcp.json"), add, "project")
     names_from_codex(os.path.expanduser("~/.codex/config.toml"), add)
     for name, n in usage_counts(a.claude_dir, a.year).items():
+        if not plausible_name(name):
+            continue
         servers.setdefault(name, {"name": name, "configured_in": set(), "calls_this_year": 0})["calls_this_year"] = n
 
     by_cat = collections.defaultdict(list)

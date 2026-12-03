@@ -55,7 +55,7 @@ speeds up code stats.
   sends anything in your tools.
 - Your footprint only: your messages, tickets, PRs and meetings, never other people's DMs or
   private channels.
-- Local: everything is written to a private folder (`/tmp/work-wrapped/`, mode 700) as compact
+- Local: everything is written to a private folder (a fresh `mktemp -d` folder, mode 700) as compact
   summaries, never raw API pages. Nothing is sent anywhere by the plugin; the only fetch is the
   deck loading the Geist font from Google Fonts when you open it.
 - Shareable by design: no emails, phone numbers, secrets, HR personal details, DM quotes,

@@ -218,9 +218,10 @@ function body(s) {
     case "suspense": return `${k}<h2 class="rise d1">${esc(s.setup)}</h2><div class="drum"><b></b><b></b><b></b></div><button class="tapme" type="button">Reveal</button>
       <div class="reveal"><div class="big">${fmt(s.reveal)}</div><div class="label">${esc(s.label)}</div>${s.joke ? `<div class="joke">${esc(s.joke)}</div>` : ""}</div>`;
     case "bars": {
-      const max = Math.max(...s.values, 1), labs = s.axis || [s.labels[0], s.labels[Math.floor(s.labels.length / 2)], s.labels[s.labels.length - 1]];
-      return `${k}<h2 class="rise d1">${esc(s.title)}</h2><div class="chart" role="img" aria-label="${esc(s.title)}">${s.values.map((v, i) =>
-        `<div class="${i === s.highlight ? "hi" : ""}" style="height:${Math.max(2, v / max * 100)}%;animation-delay:${i * 30}ms" title="${esc(s.labels[i])}: ${v}"></div>`).join("")}</div>
+      const vals = (s.values || []).map(v => Number.isFinite(+v) ? +v : 0);
+      const max = Math.max(...vals, 1), labs = s.axis || [s.labels[0], s.labels[Math.floor(s.labels.length / 2)], s.labels[s.labels.length - 1]];
+      return `${k}<h2 class="rise d1">${esc(s.title)}</h2><div class="chart" role="img" aria-label="${esc(s.title)}">${vals.map((v, i) =>
+        `<div class="${i === s.highlight ? "hi" : ""}" style="height:${Math.max(2, v / max * 100)}%;animation-delay:${i * 30}ms" title="${esc((s.labels || [])[i])}: ${v}"></div>`).join("")}</div>
         <div class="axis">${labs.map(l => `<span>${esc(l)}</span>`).join("")}</div>${j}`;
     }
     case "quote": return `${k}<div class="qmark rise d1">"</div><div class="quote rise d1">${esc(s.quote)}</div><div class="meta rise d2">${esc(s.meta)}</div>${j}`;
@@ -241,7 +242,7 @@ function body(s) {
 
 const track = document.getElementById("track"), bars = document.getElementById("bars"), phone = document.getElementById("phone");
 const slides = (DATA && DATA.slides) || [{ type: "cover", kicker: "No data", title: "Run the skill first", sub: "The build script fills this deck." }];
-const themeOf = (s, i) => THEMES[s.theme] || THEMES[ORDER[i % ORDER.length]];
+const themeOf = (s, i) => (Object.prototype.hasOwnProperty.call(THEMES, s.theme) && THEMES[s.theme]) || THEMES[ORDER[i % ORDER.length]];
 slides.forEach((s, i) => {
   const t = themeOf(s, i);
   const el = document.createElement("section");

@@ -27,7 +27,7 @@ LOGO_TYPES = {  # extension -> (mime, magic-byte check)
 }
 # Things a year-in-review deck never needs. Matching is case-insensitive where it helps.
 SENSITIVE = [
-    ("email address", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
+    ("email address", re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,24}")),
     ("private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("JWT or bearer token", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
     ("API key or token", re.compile(
@@ -35,17 +35,25 @@ SENSITIVE = [
         r"|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{20,}"
         r"|lin_api_[A-Za-z0-9]{20,}|ntn_[A-Za-z0-9]{20,}|secret_[A-Za-z0-9]{20,})")),
     ("URL with credentials", re.compile(r"https?://[^\s/@]+:[^\s/@]+@|[?&](?:token|key|sig|signature|secret|code)=[^\s&]{8,}", re.I)),
-    ("long secret-like string", re.compile(r"\b(?=[A-Za-z0-9+/_]*\d)(?=[A-Za-z0-9+/_]*[A-Za-z])[A-Za-z0-9+/_]{40,}")),
+    ("long secret-like string", re.compile(r"(?<![A-Za-z0-9+/_])(?=[A-Za-z0-9+/_]{0,200}\d)(?=[A-Za-z0-9+/_]{0,200}[A-Za-z])[A-Za-z0-9+/_]{40,}")),
 ]
+MAX_STRING = 2000  # no slide needs more; also keeps the scan fast
+SAFE_KEY = re.compile(r"[A-Za-z0-9_-]{1,24}")
+NUMERIC_LISTS = ("values",)  # chart data must be numbers
 
 
 def strings(node, path=""):
+    """Yield (path, text) for every string in the deck, keys included. Unusual keys show as <key>."""
     if isinstance(node, str):
         yield path, node
     elif isinstance(node, dict):
         for k, v in node.items():
-            if not str(k).startswith("_"):
-                yield from strings(v, f"{path}.{k}" if path else str(k))
+            k = str(k)
+            looks_safe = SAFE_KEY.fullmatch(k) and not any(rx.search(k) for _, rx in SENSITIVE)
+            label = k if looks_safe else "<key>"
+            sub = f"{path}.{label}" if path else label
+            yield sub + " (key)", k
+            yield from strings(v, sub)
     elif isinstance(node, list):
         for i, v in enumerate(node):
             yield from strings(v, f"{path}[{i}]")
@@ -54,10 +62,19 @@ def strings(node, path=""):
 def scan_for_secrets(data):
     """Return [(field path, kind)] for every string that looks sensitive. Values are never returned."""
     hits = []
-    for path, text in strings({k: v for k, v in data.items() if k != "_assets"}):
+    for path, text in strings(data):
+        if len(text) > MAX_STRING:
+            hits.append((path, f"text over {MAX_STRING} characters"))
+            continue
         for kind, rx in SENSITIVE:
             if rx.search(text):
                 hits.append((path, kind))
+    for i, slide in enumerate(data.get("slides") or []):
+        for field in NUMERIC_LISTS:
+            vals = slide.get(field) if isinstance(slide, dict) else None
+            if vals is not None and not (isinstance(vals, list) and all(
+                    isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf") for v in vals)):
+                hits.append((f"slides[{i}].{field}", "non-numeric chart data"))
     return hits
 
 
@@ -126,11 +143,14 @@ def render(tpl, data, extra_css=""):
 def load_checked(src):
     with open(src, encoding="utf-8") as f:
         data = json.load(f)
+    if not isinstance(data, dict):
+        sys.exit("slides.json must be a JSON object")
+    data.pop("_assets", None)  # assets come from build.py only, never from the input file
     clean_brand(data)
     hits = scan_for_secrets(data)
     if hits:
         lines = "\n".join(f"  {p}: looks like {k}" for p, k in hits)
-        sys.exit(f"refusing to build: {len(hits)} field(s) look sensitive. Rewrite or remove them:\n{lines}")
+        sys.exit(f"refusing to build: {len(hits)} field(s) look sensitive or invalid. Rewrite or remove them:\n{lines}")
     return data
 
 
