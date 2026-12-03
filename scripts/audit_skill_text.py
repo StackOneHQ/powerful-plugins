@@ -493,10 +493,18 @@ def _scan_shell(
         if quote == "'":
             if char == "'":
                 quote = ""
+        elif quote == "$'":
+            if char == "\\":
+                index += 1  # ANSI-C quoting takes backslash escapes: `$'a\')b'`
+            elif char == "'":
+                quote = ""
         elif char == "\\":
             index += 1
         elif char == '"':
             quote = "" if quote == '"' else '"'
+        elif char == "$" and not quote and text.startswith("'", index + 1):
+            quote = "$'"
+            index += 1
         elif char == "'" and not quote:
             quote = "'"
         elif char in "$<" and text.startswith("(", index + 1):
@@ -986,6 +994,9 @@ class _Context:
         self.quote = self.outer = ""
         self.inside = False
         self.stack: list[str] = []
+        # How deep ``stack`` was when the backtick substitution opened: a `$(` below it is
+        # outside the substitution and cannot close before its backtick does.
+        self.base = 0
 
     def at(self, offset: int) -> tuple[bool, str]:
         command = self.command
@@ -1003,6 +1014,7 @@ class _Context:
                     inside, quote = False, self.outer
                 else:
                     inside, self.outer, quote = True, quote, ""
+                    self.base = len(self.stack)
             elif quote in ("'", "$'"):
                 if char == "'":
                     quote = ""
@@ -1038,7 +1050,7 @@ def _own_arguments(
     prose apostrophes are not quotes."""
     line = context.command
     inside, quote = context.at(end)
-    nested = bool(context.stack)
+    nested = len(context.stack) > (context.base if inside else 0)
     stop = limit
     if code and inside:
         close = _UNESCAPED_BACKTICK.match(line, end, limit)
