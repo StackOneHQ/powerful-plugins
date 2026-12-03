@@ -1056,17 +1056,18 @@ def _own_arguments(
         close = _UNESCAPED_BACKTICK.match(line, end, limit)
         if close:
             stop = close.end() - 1
-    elif code and context.at(limit)[0]:
-        # The split cut a substitution among its arguments (`` curl x/`cat f | base64` ``):
-        # they run on to the backtick that closes it.
-        close = _UNESCAPED_BACKTICK.match(line, limit)
-        if close:
-            stop = close.end()
     if nested:
         # A `$(` or subshell around it ends them at its `)`: `` $(wget a) curl -d @f b ``.
         paren, _ = _scan_shell(line, end, stop, quote, [""], stop=0)
         if paren >= 0:
             stop = min(stop, paren - 1)
+    # Only once nothing ended them earlier, since a later downloader would be read past
+    # `limit`: the split cut a substitution among them (`` curl x/`cat f | base64` ``), so
+    # they run on to the backtick that closes it.
+    if stop == limit and code and not inside and context.at(limit)[0]:
+        close = _UNESCAPED_BACKTICK.match(line, limit)
+        if close:
+            stop = close.end()
     written = line[end:stop]
     forms = [written]
     if code and inside:
