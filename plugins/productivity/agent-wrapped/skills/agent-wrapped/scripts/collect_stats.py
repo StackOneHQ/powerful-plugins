@@ -30,9 +30,15 @@ def proj_name(cwd):
 def compute_style(prompts):
     texts = [t for _, t in prompts if not t.startswith("/")]
     words = [w.lower() for t in texts for w in re.findall(r"[A-Za-z']+", t)]
-    top_words = [w for w, _ in C(w for w in words if w not in STOP and len(w) > 2).most_common(25)]
+    top_words = [w for w, _ in C(w for w in words if w not in STOP and 2 < len(w) <= 20).most_common(25)]
     def count(rx): return sum(1 for t in texts if re.search(rx, t, re.I))
     lens = sorted(len(t) for t in texts) or [0]
+    # Only keep repeated short alphabetic phrases (count >= 3) so one-off secrets/tokens never leak.
+    short_counts = C(
+        t.strip().lower() for t in texts
+        if 1 <= len(t.strip()) <= 12 and re.fullmatch(r"[A-Za-z '?!]+", t.strip())
+    )
+    shortest_safe = [(k, v) for k, v in short_counts.most_common(6) if v >= 3]
     return {
         "prompts_typed": len(texts),
         "avg_prompt_chars": round(sum(lens) / len(lens)),
@@ -51,7 +57,7 @@ def compute_style(prompts):
         "emoji": sum(1 for t in texts if re.search("[\U0001F300-\U0001FAFF]", t)),
         "lol": count(r"\b(lol|lmao|haha)\b"),
         "top_words": top_words,
-        "shortest_prompts": list(C(t.strip().lower() for t in texts if len(t) <= 12).most_common(6)),
+        "shortest_prompts": shortest_safe,
     }
 
 
@@ -205,7 +211,7 @@ def collect_claude(claude_dir, year_str):
         "weekdays": dict(weekdays),
         "months": dict(sorted(months.items())),
         "busiest_day": {"date": busiest_day[0], "prompts": busiest_day[1]} if busiest_day else None,
-        "first_prompt": {"date": min(prompts)[0].date().isoformat(), "text": min(prompts)[1][:140]} if prompts else None,
+        "first_prompt_date": min(prompts)[0].date().isoformat() if prompts else None,
         "style": compute_style(prompts),
         "_raw_prompts": prompts,
     }
@@ -215,7 +221,7 @@ def is_synthetic_pi(txt):
     t = txt.strip()
     if not t or t.startswith("<"):
         return True
-    return any(t.startswith(p) for p in ("[Background task", "[AgentGraph", "[Agent ", "Build T", "Fix ", "The user is currently in plan mode"))
+    return any(t.startswith(p) for p in ("[Background task", "[AgentGraph", "[Agent ", "The user is currently in plan mode"))
 
 
 def collect_pi(pi_dir, year_str):
@@ -327,8 +333,7 @@ def collect_pi(pi_dir, year_str):
             "hours": round((longest["last"] - longest["first"]).total_seconds() / 3600, 1),
             "project": longest["project"], "prompts": longest["prompts"], "date": longest["first"].date().isoformat(),
         } if longest else None,
-        "first_prompt": {"date": min(prompts)[0].date().isoformat(), "text": min(prompts)[1][:140]} if prompts else None,
-        "session_names_sample": session_names[-30:],
+        "first_prompt_date": min(prompts)[0].date().isoformat() if prompts else None,
         "style": compute_style(prompts),
         "_raw_prompts": prompts,
     }
@@ -385,7 +390,11 @@ def main():
     if a.out == "-":
         print(s)
     else:
-        open(a.out, "w").write(s)
+        out_dir = os.path.dirname(os.path.abspath(a.out))
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+        with open(a.out, "w", encoding="utf-8") as f:
+            f.write(s)
         print(f"wrote {a.out}", file=sys.stderr)
 
 

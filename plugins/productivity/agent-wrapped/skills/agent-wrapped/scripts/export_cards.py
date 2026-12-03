@@ -19,8 +19,13 @@ def find_chrome():
             return c
     sys.exit("Chrome/Chromium not found. Install Chrome or pass --chrome /path/to/chrome.")
 
-def uri(path, mime):
-    return f"data:{mime};base64," + base64.b64encode(open(path, "rb").read()).decode()
+def uri(path, mime, base_dir):
+    base_real = os.path.realpath(base_dir)
+    target_real = os.path.realpath(path)
+    if os.path.commonpath([base_real, target_real]) != base_real:
+        raise ValueError(f"Asset path escapes assets directory: {path}")
+    with open(target_real, "rb") as f:
+        return f"data:{mime};base64," + base64.b64encode(f.read()).decode()
 
 def build_single_slide_html(slide, assets, tpl):
     single = {"title": "Wrapped Card", "slides": [slide], "_assets": assets}
@@ -60,13 +65,15 @@ def main():
     tpl = open(os.path.join(here, "template.html")).read()
 
     used_memes = {s["template"] for s in slides if s.get("type") == "meme"}
+    memes_dir = os.path.join(here, "memes")
+    available_memes = {f[:-4] for f in os.listdir(memes_dir) if f.endswith(".jpg")}
     assets = {
-        "logo": uri(os.path.join(here, "logo.svg"), "image/svg+xml"),
-        "logoWhite": uri(os.path.join(here, "logo-white.svg"), "image/svg+xml"),
+        "logo": uri(os.path.join(here, "logo.svg"), "image/svg+xml", here),
+        "logoWhite": uri(os.path.join(here, "logo-white.svg"), "image/svg+xml", here),
         "memes": {
-            t: uri(os.path.join(here, "memes", t + ".jpg"), "image/jpeg")
+            t: uri(os.path.join(memes_dir, t + ".jpg"), "image/jpeg", here)
             for t in used_memes
-            if os.path.exists(os.path.join(here, "memes", t + ".jpg"))
+            if t in available_memes
         },
     }
 

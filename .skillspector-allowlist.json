@@ -127,6 +127,19 @@
         "TM1"
       ],
       "rationale": "All findings sit in examples/, which holds finished example runs (self-contained HTML demos and JPG posters) that the skill never reads. P2: section-label HTML comments in the pitch deck. PE3: an animated pill labelled \"access token\" in the talk demo, no credential is read. TM1 and MP2: byte patterns inside binary JPG posters."
+    },
+    {
+      "skill": "plugins/productivity/agent-wrapped/skills/agent-wrapped",
+      "rules": [
+        "AST4",
+        "EA2",
+        "LP3",
+        "MP2",
+        "P2",
+        "RA2",
+        "TM1"
+      ],
+      "rationale": "AST4 and LP3: export_cards.py invokes local Chrome/Chromium with a fixed argument list and no shell to render static PNG share cards from local HTML. EA2 and RA2: SKILL.md states the safe local read-only boundary (reading ~/.claude and ~/.pi/agent/sessions) as required by CLAUDE.md. P2: the /*__DATA__*/ placeholder comment in assets/template.html. MP2 and TM1: byte patterns inside the bundled binary JPG meme templates in assets/memes/."
     }
   ]
 }
