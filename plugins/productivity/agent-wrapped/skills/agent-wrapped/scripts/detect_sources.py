@@ -129,8 +129,10 @@ def _toml_scan(line, state):
 
 
 def plausible_name(name):
-    """Server names are short labels. Anything long or token-shaped is dropped, never printed."""
+    """Server names are short labels. Anything long, sentence-like or token-shaped is dropped, never printed."""
     return (isinstance(name, str) and 0 < len(name) <= 40
+            # a label, not a sentence: names come from repository config, which is untrusted
+            and re.fullmatch(r"[A-Za-z0-9_.:@/ -]+", name) is not None and name.count(" ") <= 2
             and not re.search(r"(?<![A-Za-z0-9])(?:sk-|gh[pousr]_|github_pat_|xox[a-z]-|AKIA|AIza|glpat-|lin_api_|ntn_|secret_)", name)
             and not re.fullmatch(r"(?=.*\d)(?=.*[A-Za-z])[A-Za-z0-9_.-]{24,}", name))
 

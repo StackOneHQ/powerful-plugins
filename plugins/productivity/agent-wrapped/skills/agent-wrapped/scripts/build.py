@@ -107,7 +107,10 @@ def logo_uri(path):
         sys.exit(f"logo content does not match its {ext} extension: {path}")
     with open(target, "rb") as f:
         text = f.read().decode("latin-1")  # metadata and SVG text ride along in the HTML, so scan them too
-    hits = sorted({kind for kind, rx in SENSITIVE[:-1] if rx.search(text)})
+    # SVG is text, so it gets every check. Binary formats skip the long-random-string check,
+    # which compressed image bytes would trip by chance.
+    checks = SENSITIVE if ext == ".svg" else SENSITIVE[:-1]
+    hits = sorted({kind for kind, rx in checks if rx.search(text)})
     if hits:
         sys.exit(f"logo file contains text that looks like {', '.join(hits)}; export a clean copy: {path}")
     return data_uri(target, mime)
@@ -139,7 +142,9 @@ def assets(data, logo=None, logo_dark=None):
 
 
 def render(tpl, data, extra_css=""):
-    payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    # Escape every "<" so no string can close the inline <script> (the end tag is
+    # case-insensitive, so escaping only "</" would miss "</SCRIPT") or open a comment.
+    payload = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
     title = html_lib.escape(str(data.get("title", "Wrapped")))
     out = tpl.replace("/*__DATA__*/null", payload).replace("__TITLE__", title)
     return out.replace("</style>", "</style>" + extra_css, 1) if extra_css else out
