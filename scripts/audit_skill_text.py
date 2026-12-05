@@ -473,6 +473,17 @@ def _pipes_to_shell(text: str) -> list[tuple[int, int, str]]:
     return hits
 
 
+def _redirects(text: str, index: int) -> bool:
+    """Whether the ``<`` or ``>`` just before ``index`` is a real redirection, not escaped:
+    an odd run of backslashes before it (``\\>``) makes it a literal character."""
+    if text[index - 1 : index] not in ("<", ">"):
+        return False
+    slashes = 0
+    while index - 2 - slashes >= 0 and text[index - 2 - slashes] == "\\":
+        slashes += 1
+    return slashes % 2 == 0
+
+
 def _scan_shell(
     text: str,
     start: int,
@@ -535,7 +546,7 @@ def _scan_shell(
             and char in ";|&"
             and not quote
             and len(stack) == stop + 1
-            and text[index - 1 : index] not in ("<", ">")  # `2>&1`, `<&3`, `>|f`
+            and not _redirects(text, index)  # `2>&1`, `<&3`, `>|f`, not an escaped `\>;`
             and not (char == "&" and text.startswith(">", index + 1))  # `&>f`
         ):
             return index + 1, quote

