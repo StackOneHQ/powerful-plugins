@@ -14,6 +14,11 @@ would make the asset wrong (hard) or just different (soft).
 | Recipe, guide or how-to | Correct quantities, temperatures, timings and safety steps; units the reader uses; readable at a distance or with busy hands if the user says so | Ingredients-then-steps layout, card templates, blog conventions |
 | Document or report | Facts and sources, required sections a reader depends on, word limit if one is set | House outline, heading scheme, tone guide beyond banned phrases |
 
+Production limits are soft unless the user sets them: "single file", "offline", "system fonts
+only", "no sound" and "use only installed tools" each cap the result without making it more
+correct. Sound-off captions are hard for social video; silence is not. What the build may use
+belongs in the production kit, not in the constraints.
+
 Brand marks (a logo, a product name written a certain way) are hard only when the user requires
 them. Brand colour and type are soft unless the user says otherwise; when the asset must stay on
 brand, list the exact colours and fonts as hard.
