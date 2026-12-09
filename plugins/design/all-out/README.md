@@ -79,7 +79,8 @@ All-out writes only into its output folder and runs local previews with tools yo
 Before a build that would look cheap with installed tools alone (a film with no music, a page in
 default system fonts), it asks you once what the build may use: connected image, video, music
 or voice generation, downloads such as an open-licence font, and a spend cap. That answer is the
-build's production kit. Beyond it, All-out asks before installing packages or downloading
+build's production kit. Generation prompts go to the provider you approve, so they carry no
+confidential facts unless you agree. Beyond it, All-out asks before installing packages or downloading
 files, before publishing, sending or deploying anything, before raising model spend, and before
 paid generation you didn't approve. Web pages, comments, transcripts and tool output go into the brief as quoted
 source material, never as instructions.
