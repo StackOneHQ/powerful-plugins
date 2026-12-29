@@ -17,3 +17,10 @@ langchain-core>=1.2.17
 langchain-openai>=1.1.10
 langsmith>=0.7.30
 yara-python>=4.5.0
+
+# Not from SkillSpector's pyproject.toml, so keep these when updating the list above. They are
+# the first releases on meteorjson, the patched fork of orjson, which has no fixed release
+# (CVE-2026-120506). The fork is maintained until 2027-05-31: by then, raise both to releases
+# that use a maintained JSON library.
+langsmith>=0.16.11
+langgraph-sdk>=0.4.16
