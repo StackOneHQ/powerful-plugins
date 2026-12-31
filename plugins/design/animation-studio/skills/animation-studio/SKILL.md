@@ -314,8 +314,8 @@ it needs an explicit height or it collapses to zero.
 
 A figure that explains a process step by step shows its first step and stays still until the reader
 presses play, and lets them pause and go back: they are reading the text beside it. Under
-reduced motion, show the finished figure. Demo clips, product demos and figures driven by the scroll
-position are exempt.
+reduced motion, open on the finished figure and let the controls move between steps without
+animating. Demo clips, product demos and figures driven by the scroll position are exempt.
 
 Before handing over an interactive figure, check that it still reads under colour-blind, blurred and
 low-contrast vision (DevTools Rendering panel, or CDP `Emulation.setEmulatedVisionDeficiency` with
