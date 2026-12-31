@@ -4,6 +4,10 @@ Every style reads the same state every frame and keeps no state of its own. The 
 positions and the label anchors come from one projection, so the HTML layer lines up with the
 drawing exactly, whichever style drew it.
 
+A canvas also redraws when its size or the device pixel ratio changes: see "Canvas and touch" in
+`${CLAUDE_PLUGIN_ROOT}/skills/animation-studio/SKILL.md` (`../../animation-studio/SKILL.md` from this
+file).
+
 ## Scroll state
 
 - A tall track holds a sticky stage of `100svh`. The track's height sets the pacing: each stop
@@ -62,8 +66,7 @@ lines.
   seams, bolt circles, knurling) about 0.75 to 1 px in a lighter ink, about halfway to the paper.
   These weights suit a rim about 100 px across: scale them, and any hatch spacing, with the drawing
   (clamped to roughly 0.6 to 1.1 times), or small parts on a phone fill in solid. Round caps and
-  joins. Draw at the device pixel ratio so hairlines stay crisp, and redraw when it changes ("Canvas
-  and touch" in the [animation-studio skill](../../animation-studio/SKILL.md)).
+  joins. Draw at the device pixel ratio so hairlines stay crisp.
 - **Light** comes from the upper left in every style. Technical draws no shading, but Patent's
   hatching, Graphite's highlights and the 3D styles' key light all take their side from it.
 - **No shading at all**: no gradients, shadows or glows. Volume comes from the ellipses and the
