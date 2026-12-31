@@ -269,6 +269,59 @@ and prove it by sampling the wrapper's height across a full run rather than trus
 `contain: size` also stops the growth, but the element then ignores its content when sizing, so
 it needs an explicit height or it collapses to zero.
 
+## Canvas and touch
+
+- **Redraw right after a resize.** Setting a canvas's `width` or `height` clears it, so draw in the
+  same callback instead of waiting for a loop that may be paused.
+- **Follow the pixel density, not only the size.** Browser zoom on a fixed-size canvas, or a move to
+  another display, changes `devicePixelRatio` and leaves the CSS size alone, so a default
+  `ResizeObserver` doesn't fire and the canvas stays blurry. (One that observes
+  `device-pixel-content-box` does, where the browser supports it.) A resolution query reports it, but
+  in Safari it misses page zoom, so check on window `resize` too. A query matches one density: arm a
+  new one each time.
+
+  ```js
+  const events = new AbortController(); // call events.abort() on teardown
+  let density = devicePixelRatio, query;
+  const check = () => {
+    if (devicePixelRatio === density) return;
+    density = devicePixelRatio;
+    arm(); resize(); draw();
+  };
+  const arm = () => {
+    query?.removeEventListener('change', check);
+    query = matchMedia(`(resolution: ${density}dppx)`);
+    query.addEventListener('change', check, { signal: events.signal });
+  };
+  arm();
+  addEventListener('resize', check, { signal: events.signal });
+  ```
+
+  If `draw` skips what hasn't changed, or stamps cached sprites, reset both here: the canvas is empty
+  and its scale is new. Test with real browser zoom, and look at what is drawn, not only at the
+  canvas size. DevTools and CDP device emulation can change `devicePixelRatio` without firing the
+  query, so a working fix can look broken there.
+- **Let the page scroll under a finger.** `touch-action: manipulation` on tap controls stops quick
+  taps zooming the page; `pan-y pinch-zoom` on a surface dragged sideways keeps vertical scrolling
+  and pinch zoom; `none` only on a small handle.
+- **Keep hold of a drag.** Call `setPointerCapture` once the pointer has moved about 5px, so buttons
+  inside the surface still get their taps. Until then, drop the press if a move arrives with
+  `event.buttons` at 0: the release happened outside. End the drag on `pointercancel` as well as
+  `pointerup`.
+- **Put controls below the visual**, so a hand on a slider doesn't cover what it changes.
+
+## Explainer figures wait for the reader
+
+A figure that explains a process step by step shows its first step and stays still until the reader
+presses play, and lets them pause and go back: they are reading the text beside it. Under
+reduced motion, open on the finished figure and let the controls move between steps without
+animating. Demo clips, product demos and figures driven by the scroll position are exempt.
+
+Before handing over an interactive figure, check that it still reads under colour-blind, blurred and
+low-contrast vision (DevTools Rendering panel, or CDP `Emulation.setEmulatedVisionDeficiency` with
+`deuteranopia`, `achromatopsia`, `blurredVision` and `reducedContrast`), and that the accessibility
+tree names each control and states the result.
+
 ## Anti-Patterns
 
 - **Don't animate everything**: pick 2-3 key elements per section

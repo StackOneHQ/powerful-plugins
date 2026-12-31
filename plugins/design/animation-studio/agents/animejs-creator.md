@@ -188,7 +188,13 @@ if (!prefersReducedMotion) {
 
 - Select animation targets with `data-*` attributes, not class names, which change with styling
 - Use IntersectionObserver for scroll-triggered animations (don't animate on load)
-- Give every animated target, including timeline targets such as the `data-hero-*` elements, its starting state (usually `opacity: 0`) in CSS or an inline style before the script runs, with a reduced-motion override as in the block below
+- A figure that explains a process step by step shows its first step and stays still until the reader
+  presses play, and lets them pause and go back. Don't start it when it scrolls into view. Demo clips,
+  product demos and figures driven by the scroll position are exempt
+- Before building a canvas, a draggable surface or an explainer figure, read "Canvas and touch" and
+  "Explainer figures wait for the reader" in `${CLAUDE_PLUGIN_ROOT}/skills/animation-studio/SKILL.md`
+  (`../skills/animation-studio/SKILL.md` from this file)
+- Give every animated target, including timeline targets such as the `data-hero-*` elements, its starting state (usually `opacity: 0`) in CSS or an inline style before the script runs, with a reduced-motion override as in the block below. A figure that waits for play is the exception: its first step is visible
 - Call the init function directly when the script runs. If the site swaps pages client-side (a SPA router, or a framework's view transitions), also run it on that router's page-change event and guard against double init, for example with a `data-initialized` flag on the root element. The router event is an extra trigger, never the only one: in Astro, `astro:page-load` fires only when View Transitions are enabled
 - Clean up observers and loops through an `AbortController` or a stored reference you control, called from the component's unmount hook where there is one. Don't depend on navigation events for teardown: in Astro, `astro:before-swap` also fires only with View Transitions
 

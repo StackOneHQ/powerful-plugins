@@ -4,6 +4,9 @@ Every style reads the same state every frame and keeps no state of its own. The 
 positions and the label anchors come from one projection, so the HTML layer lines up with the
 drawing exactly, whichever style drew it.
 
+A canvas also redraws when its size or the device pixel ratio changes: see "Canvas and touch" in
+`${CLAUDE_PLUGIN_ROOT}/skills/animation-studio/SKILL.md`.
+
 ## Scroll state
 
 - A tall track holds a sticky stage of `100svh`. The track's height sets the pacing: each stop

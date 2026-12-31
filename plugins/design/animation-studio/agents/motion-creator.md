@@ -126,6 +126,12 @@ function AnimatedComponent() {
 - Keep each animated component focused; where islands are involved, one Motion component is one island
 - Don't wrap entire pages in Motion; animate specific sections
 - If the page ships no React otherwise, a Motion component also brings React and ReactDOM with it, tens of KB gzip (check your own build). If the component has no other reason to be React, suggest the Web Animations API or Motion's vanilla `animate` in a plain script instead
+- A figure that explains a process step by step shows its first step and stays still until the reader
+  presses play, and lets them pause and go back. Don't start it when it scrolls into view. Demo clips,
+  product demos and figures driven by the scroll position are exempt
+- Before building a canvas, a draggable surface or an explainer figure, read "Canvas and touch" and
+  "Explainer figures wait for the reader" in `${CLAUDE_PLUGIN_ROOT}/skills/animation-studio/SKILL.md`
+  (`../skills/animation-studio/SKILL.md` from this file)
 
 ## Default rules
 
