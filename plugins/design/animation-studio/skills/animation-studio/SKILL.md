@@ -282,14 +282,17 @@ it needs an explicit height or it collapses to zero.
 
   ```js
   const events = new AbortController(); // call events.abort() on teardown
-  let density = devicePixelRatio;
+  let density = devicePixelRatio, query;
   const check = () => {
     if (devicePixelRatio === density) return;
     density = devicePixelRatio;
     arm(); resize(); draw();
   };
-  const arm = () => matchMedia(`(resolution: ${density}dppx)`)
-    .addEventListener('change', check, { once: true, signal: events.signal });
+  const arm = () => {
+    query?.removeEventListener('change', check);
+    query = matchMedia(`(resolution: ${density}dppx)`);
+    query.addEventListener('change', check, { signal: events.signal });
+  };
   arm();
   addEventListener('resize', check, { signal: events.signal });
   ```
