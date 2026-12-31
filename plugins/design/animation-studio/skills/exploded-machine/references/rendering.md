@@ -62,7 +62,8 @@ lines.
   seams, bolt circles, knurling) about 0.75 to 1 px in a lighter ink, about halfway to the paper.
   These weights suit a rim about 100 px across: scale them, and any hatch spacing, with the drawing
   (clamped to roughly 0.6 to 1.1 times), or small parts on a phone fill in solid. Round caps and
-  joins. Draw at the device pixel ratio so hairlines stay crisp.
+  joins. Draw at the device pixel ratio so hairlines stay crisp, and redraw when it changes ("Canvas
+  and touch" in the [animation-studio skill](../../animation-studio/SKILL.md)).
 - **Light** comes from the upper left in every style. Technical draws no shading, but Patent's
   hatching, Graphite's highlights and the 3D styles' key light all take their side from it.
 - **No shading at all**: no gradients, shadows or glows. Volume comes from the ellipses and the

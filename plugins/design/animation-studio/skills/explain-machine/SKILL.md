@@ -75,8 +75,10 @@ Say whether a parameter edit affects existing state or only future events. Keep 
 results identifiable when the current state changes, so an old response is not read as current.
 
 Use scroll for a guided story, stepping for discrete events, and elapsed time for operation
-that needs to be seen running. Time-based motion needs pause, reset and a bounded completion
-or intentional loop. Changing parameters or reversing a control must preserve the modeled
+that needs to be seen running. A step-by-step figure stays still until the reader presses play.
+For that rule, its checks, and canvas and touch, follow the last sections of the
+[animation-studio skill](../animation-studio/SKILL.md) ("Canvas and touch", "Explainer figures wait
+for the reader"). Time-based motion needs pause, reset and a bounded completion or intentional loop. Changing parameters or reversing a control must preserve the modeled
 constraints. Pause while hidden; render only when the state changes or operation is running.
 
 ## Give the mechanism a readable form

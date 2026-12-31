@@ -126,6 +126,8 @@ function AnimatedComponent() {
 - Keep each animated component focused; where islands are involved, one Motion component is one island
 - Don't wrap entire pages in Motion; animate specific sections
 - If the page ships no React otherwise, a Motion component also brings React and ReactDOM with it, tens of KB gzip (check your own build). If the component has no other reason to be React, suggest the Web Animations API or Motion's vanilla `animate` in a plain script instead
+- A figure that explains a process step by step stays still until the reader presses play, and lets
+  them pause and go back. Don't start it on scroll
 
 ## Default rules
 

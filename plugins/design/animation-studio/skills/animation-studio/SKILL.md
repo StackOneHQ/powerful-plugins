@@ -274,24 +274,26 @@ it needs an explicit height or it collapses to zero.
 - **Redraw right after a resize.** Setting a canvas's `width` or `height` clears it, so draw in the
   same callback instead of waiting for a loop that may be paused.
 - **Follow the pixel density, not only the size.** Browser zoom on a fixed-size canvas, or a move to
-  another display, changes `devicePixelRatio` and leaves the CSS size alone, so a `ResizeObserver`
-  never fires and the canvas stays blurry. A resolution query matches one density, so arm a new one
-  each time:
+  another display, changes `devicePixelRatio` and leaves the CSS size alone, so a default
+  `ResizeObserver` doesn't fire and the canvas stays blurry. (One that observes
+  `device-pixel-content-box` does, where the browser supports it.) A resolution query works in every
+  browser. It matches one density, so arm a new one each time:
 
   ```js
+  const events = new AbortController(); // call events.abort() on teardown
   const watchDensity = () =>
     matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change',
-      () => { watchDensity(); resize(); draw(); }, { once: true, signal });
+      () => { watchDensity(); resize(); draw(); }, { once: true, signal: events.signal });
   watchDensity();
   ```
 
   Test with real browser zoom. DevTools and CDP device emulation change `devicePixelRatio` without
   firing the query, so a working fix looks broken there.
 - **Let the page scroll under a finger.** `touch-action: manipulation` on tap controls stops quick
-  taps zooming the page; `pan-y` on a surface dragged sideways keeps vertical scrolling; `none` only
-  on a small handle.
-- **Keep hold of a drag.** Call `setPointerCapture` on `pointerdown`, and end the drag on
-  `pointercancel` as well as `pointerup`.
+  taps zooming the page; `pan-y pinch-zoom` on a surface dragged sideways keeps vertical scrolling
+  and pinch zoom; `none` only on a small handle.
+- **Keep hold of a drag.** Call `setPointerCapture` once the pointer has moved about 5px, so buttons
+  inside the surface still get their taps. End the drag on `pointercancel` as well as `pointerup`.
 - **Put controls below the visual**, so a hand on a slider doesn't cover what it changes.
 
 ## Explainer figures wait for the reader
