@@ -269,6 +269,42 @@ and prove it by sampling the wrapper's height across a full run rather than trus
 `contain: size` also stops the growth, but the element then ignores its content when sizing, so
 it needs an explicit height or it collapses to zero.
 
+## Canvas and touch
+
+- **Redraw right after a resize.** Setting a canvas's `width` or `height` clears it, so draw in the
+  same callback instead of waiting for a loop that may be paused.
+- **Follow the pixel density, not only the size.** Browser zoom on a fixed-size canvas, or a move to
+  another display, changes `devicePixelRatio` and leaves the CSS size alone, so a `ResizeObserver`
+  never fires and the canvas stays blurry. A resolution query matches one density, so arm a new one
+  each time:
+
+  ```js
+  const watchDensity = () =>
+    matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change',
+      () => { watchDensity(); resize(); draw(); }, { once: true, signal });
+  watchDensity();
+  ```
+
+  Test with real browser zoom. DevTools and CDP device emulation change `devicePixelRatio` without
+  firing the query, so a working fix looks broken there.
+- **Let the page scroll under a finger.** `touch-action: manipulation` on tap controls stops quick
+  taps zooming the page; `pan-y` on a surface dragged sideways keeps vertical scrolling; `none` only
+  on a small handle.
+- **Keep hold of a drag.** Call `setPointerCapture` on `pointerdown`, and end the drag on
+  `pointercancel` as well as `pointerup`.
+- **Put controls below the visual**, so a hand on a slider doesn't cover what it changes.
+
+## Explainer figures wait for the reader
+
+A figure that explains a process step by step stays still until the reader presses play, and lets
+them pause and go back: they are reading the text beside it. Demo clips, product demos and
+scroll-driven drawings are exempt.
+
+Before handing over an interactive figure, check that it still reads under colour-blind, blurred and
+low-contrast vision (DevTools Rendering panel, or CDP `Emulation.setEmulatedVisionDeficiency` with
+`deuteranopia`, `achromatopsia`, `blurredVision` and `reducedContrast`), and that the accessibility
+tree names each control and states the result.
+
 ## Anti-Patterns
 
 - **Don't animate everything**: pick 2-3 key elements per section
