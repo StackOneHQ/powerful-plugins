@@ -74,13 +74,14 @@ backward must not imply that a real irreversible cycle runs backward.
 Say whether a parameter edit affects existing state or only future events. Keep historical
 results identifiable when the current state changes, so an old response is not read as current.
 
-Use scroll for a guided story, stepping for discrete events, and elapsed time for operation
-that needs to be seen running. A step-by-step figure that plays by itself shows its first step and
-stays still until the reader presses play; one driven by scrolling or stepping needs no play button.
-Read "Canvas and touch" and "Explainer figures wait for the reader" in
-`${CLAUDE_PLUGIN_ROOT}/skills/animation-studio/SKILL.md` (`../animation-studio/SKILL.md` from this
-file). Time-based motion needs pause, reset and a bounded completion or intentional loop. Changing
-parameters or reversing a control must preserve the modeled constraints. Pause while hidden; render only when the state changes or operation is running.
+Use scroll for a guided story, stepping for discrete events, and elapsed time for operation that
+needs to be seen running. A step-by-step figure that plays by itself shows its first step and stays
+still until the reader presses play; one driven by scrolling is exempt. Read "Canvas and touch" and
+"Explainer figures wait for the reader" in
+`${CLAUDE_PLUGIN_ROOT}/skills/animation-studio/SKILL.md`. Time-based motion needs pause, reset and
+a bounded completion or intentional loop. Changing parameters or reversing a control must preserve
+the modeled constraints. Pause while hidden; render only when the state changes or operation is
+running.
 
 ## Give the mechanism a readable form
 

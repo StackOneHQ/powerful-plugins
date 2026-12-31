@@ -299,8 +299,8 @@ it needs an explicit height or it collapses to zero.
 
   If `draw` skips what hasn't changed, or stamps cached sprites, reset both here: the canvas is empty
   and its scale is new. Test with real browser zoom, and look at what is drawn, not only at the
-  canvas size. DevTools and CDP device emulation change `devicePixelRatio` without firing the query,
-  so a working fix looks broken there.
+  canvas size. DevTools and CDP device emulation can change `devicePixelRatio` without firing the
+  query, so a working fix can look broken there.
 - **Let the page scroll under a finger.** `touch-action: manipulation` on tap controls stops quick
   taps zooming the page; `pan-y pinch-zoom` on a surface dragged sideways keeps vertical scrolling
   and pinch zoom; `none` only on a small handle.
@@ -313,8 +313,9 @@ it needs an explicit height or it collapses to zero.
 ## Explainer figures wait for the reader
 
 A figure that explains a process step by step shows its first step and stays still until the reader
-presses play, and lets them pause and go back: they are reading the text beside it. Demo clips,
-product demos and figures driven by the scroll position are exempt.
+presses play, and lets them pause and go back: they are reading the text beside it. Under
+reduced motion, show the finished figure. Demo clips, product demos and figures driven by the scroll
+position are exempt.
 
 Before handing over an interactive figure, check that it still reads under colour-blind, blurred and
 low-contrast vision (DevTools Rendering panel, or CDP `Emulation.setEmulatedVisionDeficiency` with

@@ -5,8 +5,7 @@ positions and the label anchors come from one projection, so the HTML layer line
 drawing exactly, whichever style drew it.
 
 A canvas also redraws when its size or the device pixel ratio changes: see "Canvas and touch" in
-`${CLAUDE_PLUGIN_ROOT}/skills/animation-studio/SKILL.md` (`../../animation-studio/SKILL.md` from this
-file).
+`${CLAUDE_PLUGIN_ROOT}/skills/animation-studio/SKILL.md`.
 
 ## Scroll state
 
